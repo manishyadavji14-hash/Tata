@@ -1,0 +1,151 @@
+package com.livechart.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+
+/** True when the user picked Hindi in Settings. */
+val LocalHindi = compositionLocalOf { false }
+
+/** Translates an English UI string. Unknown strings are shown in English. */
+@Composable
+fun t(en: String): String = Lang.t(LocalHindi.current, en)
+
+object Lang {
+    fun t(hindi: Boolean, en: String): String {
+        val base = EN[en] ?: en
+        return if (hindi) HI[en] ?: base else base
+    }
+
+    /** Long English texts referenced by key. */
+    private val EN = mapOf(
+        "LEGAL_PRIVACY" to """
+Livechart does not ask you to log in and does not collect personal data.
+
+What stays on your phone: recent searches, saved PNRs, seat-search history, chart snapshots, alarms and settings. You can delete them from the app or by clearing app data.
+
+What is sent over the internet: train numbers, station codes, dates and PNR numbers you enter are sent only to official Indian Railways services (irctc.co.in, indianrail.gov.in, enquiry.indianrail.gov.in) to fetch the information you asked for.
+
+Location: the Speedometer uses GPS only while that screen is open. Location is never stored or sent anywhere.
+
+No ads, no analytics, no payment information.
+""".trimIndent(),
+        "LEGAL_DISCLAIMER" to """
+Livechart is an informational app. It is not affiliated with, endorsed by, or connected to IRCTC, CRIS or Indian Railways.
+
+Data comes from public Indian Railways services and may be late, incomplete or wrong. Vacant berths shown after charting may be allotted by the TTE to RAC or waiting-list passengers at any time. Live running status and platforms can change without notice.
+
+Livechart does not book tickets, reserve seats or guarantee confirmation. Always follow railway staff and official announcements.
+""".trimIndent(),
+        "LEGAL_TERMS" to """
+By using Livechart you agree that:
+
+1. The app is provided "as is", free of charge, without any warranty.
+2. You use the information at your own risk. The developers are not responsible for missed trains, fines, or any loss.
+3. Sitting in a berth that is not allotted to you needs the TTE's permission. Travelling in a higher class needs a valid ticket or paying the fare difference.
+4. You will not use the app to overload or misuse Indian Railways services.
+""".trimIndent(),
+    )
+
+    private val HI: Map<String, String> = mapOf(
+        // Navigation
+        "Home" to "होम", "Live" to "लाइव", "Seats" to "सीट", "PNR" to "PNR", "Trips" to "यात्राएँ",
+        "Back" to "वापस", "Close" to "बंद करें", "Clear" to "साफ़ करें", "Remove" to "हटाएँ", "Share" to "शेयर",
+        "Refresh" to "रीफ़्रेश", "Settings" to "सेटिंग्स", "Swap" to "बदलें",
+        // Home
+        "Find vacant berths after the chart" to "चार्ट के बाद खाली बर्थ खोजें",
+        "Train no. or name for live status" to "लाइव स्टेटस के लिए ट्रेन नंबर या नाम",
+        "From station" to "कहाँ से", "To station" to "कहाँ तक", "Find trains" to "ट्रेन खोजें",
+        "Live station" to "लाइव स्टेशन", "Trains arriving at a station, with platform and delay" to "स्टेशन पर आने वाली ट्रेनें, प्लेटफ़ॉर्म और देरी के साथ",
+        "Services" to "सेवाएँ", "Vacant seats" to "खाली सीटें", "Live status" to "लाइव स्टेटस", "PNR status" to "PNR स्टेटस",
+        "Deboarding chart" to "उतरने वालों का चार्ट", "Trains between" to "स्टेशनों के बीच ट्रेनें", "Speedometer" to "स्पीडोमीटर",
+        "Chart coming up" to "चार्ट आने वाला है", "For trains you searched recently" to "हाल में खोजी गई ट्रेनों के लिए",
+        "Charts come out 4–8 hours before the train leaves its first station." to "चार्ट ट्रेन के पहले स्टेशन से छूटने के 4–8 घंटे पहले बनता है।",
+        "Leaves" to "छूटेगी", "at" to "समय", "Chart may be out now" to "चार्ट अब बन चुका हो सकता है", "Chart expected" to "चार्ट संभावित",
+        "in" to "में", "Find vacant seats" to "खाली सीटें खोजें", "Alert me" to "सूचना दें", "Alert on" to "सूचना चालू",
+        "SEARCH HISTORY" to "खोज इतिहास",
+        "Livechart shows public Indian Railways data for information only. Not affiliated with IRCTC or Indian Railways." to
+            "Livechart केवल जानकारी के लिए भारतीय रेल का सार्वजनिक डेटा दिखाता है। IRCTC या भारतीय रेल से संबद्ध नहीं।",
+        // Pickers
+        "Train No. / Train Name" to "ट्रेन नंबर / ट्रेन का नाम", "Station name" to "स्टेशन का नाम", "No trains found" to "कोई ट्रेन नहीं मिली",
+        "Use this station code" to "यह स्टेशन कोड इस्तेमाल करें",
+        // Live
+        "Live train status" to "ट्रेन की लाइव स्थिति", "Station alarms" to "स्टेशन अलार्म", "Alarm done" to "अलार्म पूरा",
+        "min before arrival" to "मिनट पहुँचने से पहले", "Recent trains" to "हाल की ट्रेनें", "Show raw data" to "कच्चा डेटा दिखाएँ",
+        "Alarm" to "अलार्म", "Coach" to "कोच", "Today" to "आज", "Yesterday" to "कल (बीता)", "Tomorrow" to "कल",
+        "Wake me before this station" to "इस स्टेशन से पहले जगाएँ", "Get directions" to "रास्ता देखें", "Coach position here" to "यहाँ कोच की स्थिति",
+        "Wake me before" to "इससे पहले जगाएँ", "Arrival" to "आगमन", "Station" to "स्टेशन", "Departure" to "प्रस्थान", "Platform" to "प्लेटफ़ॉर्म",
+        "Source" to "शुरुआत", "Destination" to "गंतव्य", "Coach position at" to "कोच की स्थिति", "Engine is on the left. Scroll sideways." to "इंजन बाईं ओर है। दाएँ-बाएँ स्क्रॉल करें।",
+        "Coach position not available." to "कोच की स्थिति उपलब्ध नहीं।", "Raw data" to "कच्चा डेटा",
+        "On time" to "समय पर",
+        // Board
+        "To Station (Optional)" to "गंतव्य स्टेशन (वैकल्पिक)", "All" to "सभी", "Local" to "लोकल", "Non Local" to "नॉन लोकल",
+        "Next" to "अगले", "hours" to "घंटे", "SCHEDULED" to "निर्धारित", "EXPECTED" to "संभावित", "No trains in this time window." to "इस समय में कोई ट्रेन नहीं।",
+        "CANCELLED" to "रद्द", "DIVERTED" to "मार्ग बदला", "DEPARTED" to "छूट गई", "ARRIVED" to "पहुँच गई", "trains" to "ट्रेनें", "Exp" to "संभावित",
+        // PNR / trips
+        "10-digit PNR" to "10 अंकों का PNR", "Indian Railways asks a small sum to prove you are a person. Type the answer." to
+            "भारतीय रेल यह जाँचने के लिए छोटा सा जोड़ पूछती है कि आप इंसान हैं। उत्तर लिखें।",
+        "Captcha" to "कैप्चा", "New picture" to "नई तस्वीर", "Answer" to "उत्तर", "Check PNR" to "PNR जाँचें", "Chart" to "चार्ट", "Fare" to "किराया",
+        "Booking status" to "बुकिंग स्थिति", "Current status" to "वर्तमान स्थिति",
+        "RAC or waiting list? After the chart is prepared, use Find vacant seats to see empty berths you can ask the TTE for." to
+            "RAC या वेटिंग? चार्ट बनने के बाद 'खाली सीटें खोजें' से वे बर्थ देखें जो आप TTE से माँग सकते हैं।",
+        "Saved PNRs" to "सहेजे गए PNR", "PNRs you check are saved here." to "आप जो PNR जाँचते हैं वे यहाँ सहेजे जाते हैं।", "Last status" to "पिछली स्थिति",
+        "Seat searches" to "सीट खोजें", "Journeys you search for vacant seats appear here." to "जिन यात्राओं के लिए आपने खाली सीट खोजी, वे यहाँ दिखेंगी।",
+        "dep" to "प्रस्थान", "Chart alert" to "चार्ट सूचना",
+        "PNR must be 10 digits." to "PNR 10 अंकों का होना चाहिए।", "Type the answer shown in the picture." to "तस्वीर में दिखाया उत्तर लिखें।",
+        "Captcha not matched" to "कैप्चा का उत्तर गलत है। फिर कोशिश करें।",
+        // Settings
+        "GENERAL" to "सामान्य", "Language" to "भाषा", "Choose app language" to "ऐप की भाषा चुनें", "SUPPORT" to "सहायता",
+        "Share App" to "ऐप शेयर करें", "Share Livechart with friends and family" to "Livechart दोस्तों और परिवार से शेयर करें",
+        "Find vacant train berths after chart preparation with Livechart:" to "Livechart से चार्ट बनने के बाद खाली बर्थ खोजें:",
+        "NOTIFICATIONS" to "सूचनाएँ", "Notifications" to "सूचनाएँ", "Chart alerts and station alarms" to "चार्ट सूचना और स्टेशन अलार्म",
+        "Journey reminders" to "यात्रा रिमाइंडर", "Notify about an hour before departure" to "प्रस्थान से लगभग एक घंटा पहले बताएँ",
+        "LEGAL" to "कानूनी", "Privacy Policy" to "गोपनीयता नीति", "How we handle your data" to "हम आपका डेटा कैसे संभालते हैं",
+        "Disclaimer" to "अस्वीकरण", "Data accuracy and limitations" to "डेटा की सटीकता और सीमाएँ", "Terms & Conditions" to "नियम और शर्तें",
+        "Rules for using Livechart" to "Livechart इस्तेमाल के नियम", "Version" to "संस्करण", "Made in India" to "भारत में बना",
+        "The speedometer uses your phone's GPS. Location stays on the phone." to "स्पीडोमीटर फ़ोन का GPS इस्तेमाल करता है। लोकेशन फ़ोन में ही रहती है।",
+        "Allow location" to "लोकेशन की अनुमति दें", "Max km/h" to "अधिकतम km/h", "Avg km/h" to "औसत km/h", "GPS accuracy" to "GPS सटीकता",
+        "Waiting for GPS… sit near a window." to "GPS का इंतज़ार… खिड़की के पास बैठें।", "Reset" to "रीसेट",
+        // Notifications
+        "Chart prepared" to "चार्ट बन गया", "Tap to find vacant berths for your journey." to "अपनी यात्रा के लिए खाली बर्थ देखने के लिए टैप करें।",
+        "Wake up! Your station is near" to "उठिए! आपका स्टेशन पास है", "expected in" to "पहुँचने में", "min" to "मिनट", "arriving now" to "अभी पहुँच रही है",
+        "Journey reminder" to "यात्रा रिमाइंडर", "leaves" to "छूटेगी",
+        // Seat finder
+        "Find empty berths after chart preparation and plan seat changes to reach your station." to "चार्ट के बाद खाली बर्थ खोजें और अपने स्टेशन तक सीट बदलने की योजना बनाएँ।",
+        "Train number" to "ट्रेन नंबर", "Loading route…" to "रूट लोड हो रहा है…", "Type 5 digits" to "5 अंक लिखें", "Retry" to "फिर कोशिश करें",
+        "Journey date (at your boarding station)" to "यात्रा तिथि (आपके चढ़ने के स्टेशन पर)", "From (boarding)" to "कहाँ से (चढ़ना)",
+        "To (destination)" to "कहाँ तक (गंतव्य)", "Tap to choose" to "चुनने के लिए टैप करें", "Enter train first" to "पहले ट्रेन लिखें",
+        "Your ticket class (preferred in plans)" to "आपके टिकट की श्रेणी (योजना में प्राथमिकता)", "Any" to "कोई भी",
+        "Find vacant seats " to "खाली सीटें खोजें", "Loading…" to "लोड हो रहा है…",
+        "Livechart only reads the public IRCTC reservation chart. It does not book tickets or guarantee a seat; the TTE allots berths. Not affiliated with IRCTC or Indian Railways. No login, no personal data collected." to
+            "Livechart केवल IRCTC का सार्वजनिक आरक्षण चार्ट पढ़ता है। यह टिकट बुक नहीं करता और सीट की गारंटी नहीं देता; बर्थ TTE देता है। IRCTC या भारतीय रेल से संबद्ध नहीं। कोई लॉगिन नहीं, कोई निजी डेटा नहीं।",
+        "Boarding station" to "चढ़ने का स्टेशन", "Destination station" to "गंतव्य स्टेशन", "Station name or code" to "स्टेशन का नाम या कोड",
+        "Plan" to "योजना", "Full seats" to "पूरी सीट", "Deboarding" to "उतरने वाले", "Coaches" to "कोच", "Charts" to "चार्ट",
+        "full-route berths" to "पूरे रास्ते की बर्थ", "seat plans" to "सीट योजनाएँ", "part-route berths" to "आधे रास्ते की बर्थ",
+        "Your ticket class" to "आपके टिकट की श्रेणी", "Whole journey" to "पूरी यात्रा", "No seat change" to "सीट नहीं बदलनी",
+        "Same coach" to "एक ही कोच", "Same class" to "एक ही श्रेणी", "Any class" to "कोई भी श्रेणी",
+        "Stay in one coach, change berth only if needed" to "एक ही कोच में रहें, ज़रूरत हो तभी बर्थ बदलें",
+        "Any coach of one class, e.g. Sleeper to Sleeper" to "एक श्रेणी का कोई भी कोच, जैसे स्लीपर से स्लीपर",
+        "Mix classes and coaches to cover the most distance" to "ज़्यादा दूरी के लिए अलग श्रेणी और कोच मिलाएँ",
+        "Sitting in another class needs the TTE's permission and may need a fare difference." to "दूसरी श्रेणी में बैठने के लिए TTE की अनुमति और किराया अंतर लग सकता है।",
+        "No vacant berth touches your stretch in this chart. Check again after the next chart (Charts tab)." to "इस चार्ट में आपके रास्ते पर कोई खाली बर्थ नहीं। अगले चार्ट के बाद फिर देखें (चार्ट टैब)।",
+        "No single berth is free for your whole stretch. See the Plan tab for seat-change plans." to "पूरे रास्ते के लिए कोई एक बर्थ खाली नहीं। सीट बदलने की योजना के लिए 'योजना' टैब देखें।",
+        "Berths that become free at each station when passengers get off. Stations between your boarding and destination are highlighted." to
+            "हर स्टेशन पर यात्रियों के उतरने से खाली होने वाली बर्थ। आपकी यात्रा के बीच के स्टेशन हाइलाइट हैं।",
+        "No deboarding vacancies in this chart." to "इस चार्ट में उतरने से खाली होने वाली कोई बर्थ नहीं।",
+        "Arr" to "आगमन", "berths free from here" to "बर्थ यहाँ से खाली", "till" to "तक",
+        "Which chart" to "कौन सा चार्ट", "Latest" to "नवीनतम", "Chart 1" to "चार्ट 1", "Chart 2" to "चार्ट 2",
+        "Auto-refresh every 5 minutes" to "हर 5 मिनट में अपने-आप रीफ़्रेश", "Works while the app stays open" to "ऐप खुला रहने तक काम करता है",
+        "No saved snapshots yet." to "अभी कोई स्नैपशॉट नहीं।", "No change from previous" to "पिछले से कोई बदलाव नहीं",
+        "Take" to "लें", "Move to" to "यहाँ जाएँ", "No vacant berth found" to "कोई खाली बर्थ नहीं मिली", "Your destination" to "आपका गंतव्य",
+        "sit till" to "तक बैठें", "(berth stays free after your stop)" to "(आपके स्टेशन के बाद भी बर्थ खाली)",
+        "Stay on your own ticket till" to "अपने टिकट पर रहें, स्टेशन तक:",
+        "or ask the TTE" to "या TTE से पूछें",
+        "Lower" to "लोअर", "Middle" to "मिडिल", "Upper" to "अपर", "Side lower" to "साइड लोअर", "Side upper" to "साइड अपर",
+        "Destination must come after the boarding station on this train's route." to "गंतव्य स्टेशन इस ट्रेन के रूट पर चढ़ने के स्टेशन के बाद होना चाहिए।",
+        "Free for your whole journey" to "पूरी यात्रा के लिए खाली", "Free for part of your journey" to "यात्रा के कुछ हिस्से के लिए खाली",
+        "Chart history on this phone" to "इस फ़ोन पर चार्ट इतिहास", "Covers" to "कवर", "seat changes" to "बार सीट बदलनी",
+        "from engine" to "इंजन से", "Updated" to "अपडेट", "Showing chart" to "दिखाया गया चार्ट", "charted at" to "चार्ट स्टेशन",
+        "next chart at" to "अगला चार्ट", "not prepared" to "नहीं बना", "not prepared yet" to "अभी नहीं बना", "Berth" to "बर्थ",
+        "Arrive" to "पहुँचें", "Vacant seat finder" to "खाली सीट खोजक",
+    )
+}

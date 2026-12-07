@@ -11,7 +11,10 @@ import com.livechart.app.data.Composition
 import com.livechart.app.data.HistoryStore
 import com.livechart.app.data.IrctcClient
 import com.livechart.app.data.IrctcException
+import com.livechart.app.data.LocalStore
+import com.livechart.app.data.RecentJourney
 import com.livechart.app.data.Schedule
+import com.livechart.app.data.TimeUtil
 import com.livechart.app.data.Snapshot
 import com.livechart.app.data.TrainListItem
 import com.livechart.app.data.VacantRow
@@ -53,6 +56,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val client = IrctcClient(app)
     private val history = HistoryStore(app)
     private val prefs = app.getSharedPreferences("livechart", Context.MODE_PRIVATE)
+    private val store = LocalStore(app)
 
     var trainNo by mutableStateOf(prefs.getString("trainNo", "") ?: "")
         private set
@@ -110,7 +114,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (clean.length == 5) loadSchedule(clean)
     }
 
-    fun loadSchedule(no: String = trainNo) {
+    /**
+     * Fills the form from another screen (PNR, trains between, notification) and,
+     * when `autoSearch` is set, searches as soon as the route is loaded.
+     */
+    fun prefill(no: String, from: String?, to: String?, day: LocalDate?, cls: String?, autoSearch: Boolean) {
+        clearResult()
+        trainNo = no.filter { it.isDigit() }.take(5)
+        boarding = from?.uppercase()
+        destination = to?.uppercase()
+        if (day != null) date = day
+        if (cls != null) homeClass = cls.uppercase()
+        schedule = null
+        loadSchedule(trainNo, autoSearch)
+    }
+
+    fun loadSchedule(no: String = trainNo, autoSearch: Boolean = false) {
         scheduleJob?.cancel()
         scheduleJob = viewModelScope.launch {
             scheduleLoading = true
@@ -121,6 +140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val codes = s.stations.map { it.code }
                 if (boarding !in codes) boarding = null
                 if (destination !in codes) destination = null
+                if (autoSearch && boarding != null && destination != null) search()
             } catch (e: IrctcException) {
                 scheduleError = e.message
             } catch (e: Exception) {
@@ -149,8 +169,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString("trainNo", trainNo).putString("boarding", b).putString("destination", d)
             .putString("homeClass", homeClass).apply()
+        rememberJourney(s, bi, di)
         viewModelScope.launch { fetch(s, bi, di) }
     }
+
+    private fun rememberJourney(s: Schedule, bi: Int, di: Int) {
+        val board = s.stations[bi]
+        val src = s.stations[0]
+        val srcMs = runCatching {
+            val srcDate = date.minusDays((board.day - 1).toLong().coerceAtLeast(0))
+            java.time.LocalDateTime.of(srcDate, java.time.LocalTime.parse(TimeUtil.hhmm(src.departure)))
+                .atZone(TimeUtil.IST).toInstant().toEpochMilli()
+        }.getOrDefault(0L)
+        store.addJourney(
+            RecentJourney(
+                trainNo = trainNo,
+                trainName = s.trainName,
+                from = board.code,
+                to = s.stations[di].code,
+                date = date.toString(),
+                departure = TimeUtil.hhmm(board.departure),
+                srcDepartureMs = srcMs,
+            )
+        )
+        onJourneysChanged()
+    }
+
+    /** Set by the UI so the home screen list refreshes after a search. */
+    var onJourneysChanged: () -> Unit = {}
 
     fun refresh() {
         val r = result ?: return

@@ -70,7 +70,7 @@ fun SearchScreen(vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column {
-            Text("Livechart", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(t("Vacant seat finder"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
                 "Find empty berths after chart preparation and plan seat changes to reach your station.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -83,17 +83,17 @@ fun SearchScreen(vm: AppViewModel) {
             OutlinedTextField(
                 value = vm.trainNo,
                 onValueChange = { vm.updateTrainNo(it); trainFocused = true },
-                label = { Text("Train number") },
-                placeholder = { Text("e.g. 12951") },
+                label = { Text(t("Train number")) },
+                placeholder = { Text(t("e.g. 12951")) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
                 supportingText = {
                     when {
-                        vm.scheduleLoading -> Text("Loading route…")
-                        vm.scheduleError != null -> Text(vm.scheduleError!!, color = MaterialTheme.colorScheme.error)
+                        vm.scheduleLoading -> Text(t("Loading route…"))
+                        vm.scheduleError != null -> Text(t(vm.scheduleError!!), color = MaterialTheme.colorScheme.error)
                         schedule != null -> Text("${schedule.trainName} · ${schedule.stations.first().code} → ${schedule.stations.last().code} · ${schedule.stations.size} stops")
-                        else -> Text("Type 5 digits")
+                        else -> Text(t("Type 5 digits"))
                     }
                 },
             )
@@ -113,17 +113,17 @@ fun SearchScreen(vm: AppViewModel) {
                 }
             }
             if (vm.scheduleError != null) {
-                TextButton(onClick = { vm.loadSchedule() }) { Text("Retry") }
+                TextButton(onClick = { vm.loadSchedule() }) { Text(t("Retry")) }
             }
         }
 
         // Date
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Journey date (at your boarding station)", style = MaterialTheme.typography.labelLarge)
+            Text(t("Journey date (at your boarding station)"), style = MaterialTheme.typography.labelLarge)
             val today = LocalDate.now()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Yesterday" to today.minusDays(1), "Today" to today, "Tomorrow" to today.plusDays(1)).forEach { (label, d) ->
-                    FilterChip(selected = vm.date == d, onClick = { vm.date = d }, label = { Text(label) })
+                    FilterChip(selected = vm.date == d, onClick = { vm.date = d }, label = { Text(t(label)) })
                 }
                 FilterChip(
                     selected = vm.date !in listOf(today.minusDays(1), today, today.plusDays(1)),
@@ -138,14 +138,14 @@ fun SearchScreen(vm: AppViewModel) {
         val stations = schedule?.stations.orEmpty()
         val bIdx = stations.indexOfFirst { it.code == vm.boarding }
         val dIdx = stations.indexOfFirst { it.code == vm.destination }
-        StationField("From (boarding)", stations.getOrNull(bIdx), Icons.Default.TripOrigin, enabled = schedule != null) { pickBoarding = true }
-        StationField("To (destination)", stations.getOrNull(dIdx), Icons.Default.Flag, enabled = schedule != null && bIdx >= 0) { pickDest = true }
+        StationField(t("From (boarding)"), stations.getOrNull(bIdx), Icons.Default.TripOrigin, enabled = schedule != null) { pickBoarding = true }
+        StationField(t("To (destination)"), stations.getOrNull(dIdx), Icons.Default.Flag, enabled = schedule != null && bIdx >= 0) { pickDest = true }
 
         // Ticket class
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Your ticket class (preferred in plans)", style = MaterialTheme.typography.labelLarge)
+            Text(t("Your ticket class (preferred in plans)"), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = vm.homeClass == null, onClick = { vm.homeClass = null }, label = { Text("Any") })
+                FilterChip(selected = vm.homeClass == null, onClick = { vm.homeClass = null }, label = { Text(t("Any")) })
                 COMMON_CLASSES.forEach { c ->
                     FilterChip(selected = vm.homeClass == c, onClick = { vm.homeClass = c }, label = { Text(c) })
                 }
@@ -162,13 +162,13 @@ fun SearchScreen(vm: AppViewModel) {
                 Spacer(Modifier.size(10.dp))
                 Text(vm.progress.ifBlank { "Loading…" })
             } else {
-                Text("Find vacant seats")
+                Text(t("Find vacant seats"))
             }
         }
 
         vm.error?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(it, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(t(it), Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
 
@@ -181,7 +181,7 @@ fun SearchScreen(vm: AppViewModel) {
     }
 
     if (pickBoarding && schedule != null) {
-        StationPickerDialog("Boarding station", schedule.stations, 0, schedule.stations.lastIndex - 1, onPick = {
+        StationPickerDialog(t("Boarding station"), schedule.stations, 0, schedule.stations.lastIndex - 1, onPick = {
             vm.boarding = it.code
             val b = schedule.stations.indexOf(it)
             val d = schedule.stations.indexOfFirst { s -> s.code == vm.destination }
@@ -191,7 +191,7 @@ fun SearchScreen(vm: AppViewModel) {
     }
     if (pickDest && schedule != null) {
         val b = schedule.stations.indexOfFirst { it.code == vm.boarding }
-        StationPickerDialog("Destination station", schedule.stations, b + 1, schedule.stations.lastIndex, onPick = {
+        StationPickerDialog(t("Destination station"), schedule.stations, b + 1, schedule.stations.lastIndex, onPick = {
             vm.destination = it.code
             pickDest = false
         }, onDismiss = { pickDest = false })
@@ -206,9 +206,9 @@ fun SearchScreen(vm: AppViewModel) {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { vm.date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
                     pickDate = false
-                }) { Text("OK") }
+                }) { Text(t("OK")) }
             },
-            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pickDate = false }) { Text(t("Cancel")) } },
         ) { DatePicker(state) }
     }
 }
@@ -222,7 +222,7 @@ private fun StationField(label: String, station: com.livechart.app.data.Station?
             Column {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    station?.let { "${it.name} (${it.code})" } ?: if (enabled) "Tap to choose" else "Enter train first",
+                    station?.let { "${it.name} (${it.code})" } ?: if (enabled) t("Tap to choose") else t("Enter train first"),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 if (station != null) {

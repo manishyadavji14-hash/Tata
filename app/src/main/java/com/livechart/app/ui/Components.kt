@@ -121,16 +121,16 @@ fun PlanTimeline(plan: Plan, stations: List<Station>, d: Int) {
         when (ev) {
             is com.livechart.app.domain.Leg -> {
                 val s = ev.seat
-                val verb = if (!hadSeat) "Take" else "Move to"
+                val verb = if (!hadSeat) t("Take") else t("Move to")
                 val first = !hadSeat
                 hadSeat = true
                 val until = stations[ev.leaveIdx]
                 steps.add(
                     Step(
                         idx,
-                        "$verb ${s.coach} · Berth ${s.berthNo} ${berthName(s.berthCode)}",
-                        "${className(s.cls)} · sit till ${until.code} ${until.name}" +
-                            if (s.toIdx > d && ev.leaveIdx == d) " (berth stays free after your stop)" else "",
+                        "$verb ${s.coach} · ${t("Berth")} ${s.berthNo} ${t(berthName(s.berthCode))}",
+                        "${className(s.cls)} · ${t("sit till")} ${until.code} ${until.name}" +
+                            if (s.toIdx > d && ev.leaveIdx == d) " " + t("(berth stays free after your stop)") else "",
                         if (first) VacantGreen else SwitchAmber,
                     )
                 )
@@ -140,15 +140,15 @@ fun PlanTimeline(plan: Plan, stations: List<Station>, d: Int) {
                 steps.add(
                     Step(
                         idx,
-                        "No vacant berth found",
-                        "Stay on your own ticket till ${until.code} ${until.name}, or ask the TTE",
+                        t("No vacant berth found"),
+                        "${t("Stay on your own ticket till")} ${until.code} ${until.name}, ${t("or ask the TTE")}",
                         GapRed,
                     )
                 )
             }
         }
     }
-    steps.add(Step(d, "Arrive", "Your destination", MaterialTheme.colorScheme.primary))
+    steps.add(Step(d, t("Arrive"), t("Your destination"), MaterialTheme.colorScheme.primary))
 
     Column {
         steps.forEachIndexed { i, step ->
@@ -198,7 +198,7 @@ fun StationPickerDialog(
                     value = query,
                     onValueChange = { query = it },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
-                    placeholder = { Text("Station name or code") },
+                    placeholder = { Text(t("Station name or code")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

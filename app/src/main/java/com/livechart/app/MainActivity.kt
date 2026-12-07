@@ -1,46 +1,87 @@
 package com.livechart.app
 
+import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.livechart.app.ui.AppRoot
 import com.livechart.app.ui.AppViewModel
-import com.livechart.app.ui.ResultScreen
-import com.livechart.app.ui.SearchScreen
+import com.livechart.app.ui.MainViewModel
+import com.livechart.app.ui.Route
+import com.livechart.app.ui.Tab
+import com.livechart.app.work.BackgroundWorker
+import com.livechart.app.work.Notifier
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
+    private val nav: MainViewModel by viewModels()
+    private val chart: AppViewModel by viewModels()
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Notifier.createChannels(this)
+        BackgroundWorker.schedule(this)
+        if (Build.VERSION.SDK_INT >= 33 && nav.notifications && !Notifier.canNotify(this)) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handle(intent)
         setContent {
             val dark = isSystemInDarkTheme()
-            val ctx = LocalContext.current
-            val colors = when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-                dark -> darkColorScheme(primary = Color(0xFF9FC3FF))
-                else -> lightColorScheme(primary = Color(0xFF1B4F9C), primaryContainer = Color(0xFFD8E5FF))
+            // Fixed railway-blue theme (dynamic colours made the blue headers inconsistent).
+            val colors = if (dark) {
+                darkColorScheme(primary = Color(0xFF8FB4FF), onPrimary = Color(0xFF0B1F44), primaryContainer = Color(0xFF1E3A6E))
+            } else {
+                lightColorScheme(primary = Color(0xFF1B4F9C), onPrimary = Color.White, primaryContainer = Color(0xFFD8E5FF))
             }
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    val vm: AppViewModel = viewModel()
-                    val r = vm.result
-                    if (r == null) SearchScreen(vm) else ResultScreen(vm, r)
+                    AppRoot(nav, chart)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        nav.reload()
+    }
+
+    /** Opens the screen a notification points to. */
+    private fun handle(intent: Intent?) {
+        val open = intent?.getStringExtra("open") ?: return
+        val train = intent.getStringExtra("trainNo") ?: return
+        when (open) {
+            "chart" -> {
+                chart.prefill(
+                    train, intent.getStringExtra("from"), intent.getStringExtra("to"),
+                    intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, null, autoSearch = true,
+                )
+                nav.goTab(Tab.Seats)
+            }
+            "live" -> nav.open(Route.Live(train, intent.getStringExtra("date")))
+        }
+        intent.removeExtra("open")
     }
 }

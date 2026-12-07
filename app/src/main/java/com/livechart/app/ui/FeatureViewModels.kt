@@ -1,0 +1,283 @@
+package com.livechart.app.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.livechart.app.data.BetweenTrain
+import com.livechart.app.data.BoardTrain
+import com.livechart.app.data.IrctcException
+import com.livechart.app.data.LiveStatus
+import com.livechart.app.data.NtesClient
+import com.livechart.app.data.PnrClient
+import com.livechart.app.data.PnrStatus
+import com.livechart.app.data.TimeUtil
+import com.livechart.app.data.TrainInstance
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+/** Shared NTES client so every screen reuses one connection pool. */
+object Ntes {
+    val client by lazy { NtesClient() }
+}
+
+private fun msg(e: Exception) = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+
+// ------------------------------------------------------------------ live status
+
+class LiveViewModel : ViewModel() {
+    var trainNo by mutableStateOf("")
+        private set
+    var trainName by mutableStateOf("")
+        private set
+    var instances by mutableStateOf<List<TrainInstance>>(emptyList())
+        private set
+    var startDate by mutableStateOf("")
+        private set
+    var status by mutableStateOf<LiveStatus?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var updatedAt by mutableStateOf(0L)
+        private set
+    private var poll: Job? = null
+
+    fun open(no: String, date: String?) {
+        if (no == trainNo && status != null && (date == null || date == startDate)) return
+        trainNo = no
+        status = null
+        error = null
+        instances = emptyList()
+        viewModelScope.launch {
+            loading = true
+            try {
+                val (name, list) = Ntes.client.instances(no)
+                trainName = name
+                instances = list
+                // Prefer a running instance, then the most recent one that has started.
+                startDate = date ?: list.firstOrNull { it.status == 1 }?.startDate
+                    ?: list.firstOrNull { it.status != 0 }?.startDate
+                    ?: list.firstOrNull()?.startDate
+                    ?: NtesClient.date(LocalDate.now())
+            } catch (e: Exception) {
+                startDate = date ?: NtesClient.date(LocalDate.now())
+            }
+            load()
+            startPolling()
+        }
+    }
+
+    fun selectDate(d: String) {
+        startDate = d
+        status = null
+        viewModelScope.launch { load() }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { load() }
+    }
+
+    private fun startPolling() {
+        poll?.cancel()
+        poll = viewModelScope.launch {
+            while (isActive) {
+                delay(60_000)
+                load(quiet = true)
+            }
+        }
+    }
+
+    private suspend fun load(quiet: Boolean = false) {
+        if (loading && quiet) return
+        loading = true
+        if (!quiet) error = null
+        try {
+            status = Ntes.client.liveStatus(trainNo, startDate)
+            if (trainName.isEmpty()) trainName = status?.trainName.orEmpty()
+            updatedAt = System.currentTimeMillis()
+            error = null
+        } catch (e: Exception) {
+            if (!quiet || status == null) error = msg(e)
+        } finally {
+            loading = false
+        }
+    }
+
+    fun raw() = Ntes.client.lastRaw
+
+    override fun onCleared() {
+        poll?.cancel()
+    }
+}
+
+// ------------------------------------------------------------------ station board
+
+enum class BoardFilter { All, Local, NonLocal }
+
+class BoardViewModel : ViewModel() {
+    var station by mutableStateOf("")
+        private set
+    var stationName by mutableStateOf("")
+        private set
+    var toStation by mutableStateOf<Pair<String, String>?>(null)
+        private set
+    var hours by mutableStateOf(4)
+        private set
+    var filter by mutableStateOf(BoardFilter.All)
+    var trains by mutableStateOf<List<BoardTrain>>(emptyList())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun open(code: String, name: String) {
+        if (code == station && trains.isNotEmpty()) return
+        station = code
+        stationName = name
+        load()
+    }
+
+    fun setTo(to: Pair<String, String>?) {
+        toStation = to
+        load()
+    }
+
+    fun changeHours(h: Int) {
+        hours = h
+        load()
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            loading = true
+            error = null
+            try {
+                val (name, list) = Ntes.client.trainsAtStation(station, hours, toStation?.first)
+                if (name.isNotBlank()) stationName = name
+                val today = LocalDate.now()
+                trains = list.sortedBy { t ->
+                    val start = TimeUtil.parseNtesDate(t.startDate) ?: today
+                    val exp = expected(t)
+                    TimeUtil.parseNtesTime(exp, start)?.let { java.time.Duration.between(start.atStartOfDay(), it).toMinutes() } ?: Long.MAX_VALUE
+                }
+            } catch (e: Exception) {
+                error = msg(e)
+                trains = emptyList()
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun visible(): List<BoardTrain> = when (filter) {
+        BoardFilter.All -> trains
+        BoardFilter.Local -> trains.filter { it.isLocal }
+        BoardFilter.NonLocal -> trains.filterNot { it.isLocal }
+    }
+
+    companion object {
+        fun isSource(t: BoardTrain) = t.sta.equals("SRC", true) || t.sta.equals("Source", true) || t.eta.equals("SRC", true)
+        fun scheduled(t: BoardTrain) = if (isSource(t)) t.std else t.sta
+        fun expected(t: BoardTrain) = if (isSource(t)) t.etd.ifEmpty { t.std } else t.eta.ifEmpty { t.sta }
+        fun delay(t: BoardTrain) = TimeUtil.delayMinutes(if (isSource(t)) t.delayDep else t.delayArr)
+    }
+}
+
+// ------------------------------------------------------------------ trains between
+
+class BetweenViewModel : ViewModel() {
+    var key by mutableStateOf("")
+        private set
+    var trains by mutableStateOf<List<BetweenTrain>>(emptyList())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun open(from: String, to: String) {
+        val k = "$from|$to"
+        if (k == key && trains.isNotEmpty()) return
+        key = k
+        viewModelScope.launch {
+            loading = true
+            error = null
+            trains = emptyList()
+            try {
+                trains = Ntes.client.trainsBetween(from, to).sortedBy { TimeUtil.hhmm(it.dep) }
+                if (trains.isEmpty()) error = "No direct trains found between $from and $to."
+            } catch (e: Exception) {
+                error = msg(e)
+            } finally {
+                loading = false
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ PNR
+
+class PnrViewModel : ViewModel() {
+    private val client = PnrClient()
+    var pnr by mutableStateOf("")
+    var answer by mutableStateOf("")
+    var captcha by mutableStateOf<Bitmap?>(null)
+        private set
+    var captchaLoading by mutableStateOf(false)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var result by mutableStateOf<PnrStatus?>(null)
+        private set
+
+    fun loadCaptcha() {
+        viewModelScope.launch {
+            captchaLoading = true
+            answer = ""
+            try {
+                val bytes = client.captcha()
+                captcha = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (e: Exception) {
+                error = msg(e)
+            } finally {
+                captchaLoading = false
+            }
+        }
+    }
+
+    fun check(onResult: (PnrStatus) -> Unit) {
+        if (pnr.length != 10) {
+            error = "PNR must be 10 digits."
+            return
+        }
+        if (answer.isBlank()) {
+            error = "Type the answer shown in the picture."
+            return
+        }
+        viewModelScope.launch {
+            loading = true
+            error = null
+            try {
+                val r = client.status(pnr, answer)
+                result = r
+                onResult(r)
+            } catch (e: Exception) {
+                error = msg(e)
+            } finally {
+                loading = false
+                loadCaptcha()
+            }
+        }
+    }
+}

@@ -95,8 +95,8 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult) {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             PrimaryTabRow(selectedTabIndex = tab) {
-                listOf("Plan", "Full seats", "Coaches", "Charts").forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1) })
+                listOf("Plan", "Full seats", "Deboarding", "Coaches", "Charts").forEachIndexed { i, label ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t(label), maxLines = 1, style = MaterialTheme.typography.labelMedium) })
                 }
             }
             LazyColumn(
@@ -108,7 +108,8 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult) {
                 when (tab) {
                     0 -> planTab(vm, r)
                     1 -> fullSeatsTab(r)
-                    2 -> coachesTab(r)
+                    2 -> deboardingTab(r)
+                    3 -> coachesTab(r)
                     else -> chartsTab(vm, r)
                 }
             }
@@ -127,15 +128,15 @@ private fun SummaryCard(r: ChartResult) {
                 Stat("${r.partialSeats.size}", "part-route berths")
             }
             Text(
-                "Showing chart ${r.chartType} · charted at ${c.remote}" +
-                    (c.nextRemote?.let { " · next chart at $it" } ?: ""),
+                "${t("Showing chart")} ${r.chartType} · ${t("charted at")} ${c.remote}" +
+                    (c.nextRemote?.let { " · ${t("next chart at")} $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                "Chart 1: ${c.chartOneDate ?: "not prepared"} · Chart 2: ${c.chartTwoDate ?: "not prepared yet"}",
+                "${t("Chart 1")}: ${c.chartOneDate ?: t("not prepared")} · ${t("Chart 2")}: ${c.chartTwoDate ?: t("not prepared yet")}",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Text("Updated ${timeFmt(r.fetchedAt)}", style = MaterialTheme.typography.bodySmall)
+            Text("${t("Updated")} ${timeFmt(r.fetchedAt)}", style = MaterialTheme.typography.bodySmall)
             if (r.failedClasses.isNotEmpty()) {
                 Text("Could not load: ${r.failedClasses.joinToString()}. Tap refresh to retry.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -158,9 +159,9 @@ private fun LazyListScope.planTab(vm: AppViewModel, r: ChartResult) {
     val classes = r.composition.coaches.map { it.cls }.distinct()
     item {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Your ticket class", style = MaterialTheme.typography.labelLarge)
+            Text(t("Your ticket class"), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = r.homeClass == null, onClick = { vm.changeHomeClass(null) }, label = { Text("Any") })
+                FilterChip(selected = r.homeClass == null, onClick = { vm.changeHomeClass(null) }, label = { Text(t("Any")) })
                 classes.forEach { c ->
                     FilterChip(selected = r.homeClass == c, onClick = { vm.changeHomeClass(c) }, label = { Text(c) })
                 }
@@ -168,21 +169,21 @@ private fun LazyListScope.planTab(vm: AppViewModel, r: ChartResult) {
         }
     }
     if (r.plans.isEmpty()) {
-        item { EmptyNote("No vacant berth touches your stretch in this chart. Check again after the next chart (Charts tab).") }
+        item { EmptyNote(t("No vacant berth touches your stretch in this chart. Check again after the next chart (Charts tab).")) }
         return
     }
     items(r.plans, key = { it.kind.name + it.plan.signature }) { opt ->
         val p = opt.plan
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(opt.kind.title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(t(opt.kind.title).uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 Text(opt.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(opt.kind.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t(opt.kind.subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val total = r.destIdx - r.boardIdx
                 val pct = 100 * p.seatedHops() / total.coerceAtLeast(1)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = {}, label = { Text(if (p.coversWholeJourney) "Whole journey" else "Covers $pct%") })
-                    AssistChip(onClick = {}, label = { Text(if (p.seatChanges == 0) "No seat change" else "${p.seatChanges} seat change${if (p.seatChanges > 1) "s" else ""}") })
+                    AssistChip(onClick = {}, label = { Text(if (p.coversWholeJourney) t("Whole journey") else "${t("Covers")} $pct%") })
+                    AssistChip(onClick = {}, label = { Text(if (p.seatChanges == 0) t("No seat change") else "${p.seatChanges} ${t("seat changes")}") })
                     if (p.classes.size > 1) AssistChip(onClick = {}, label = { Text("Classes: ${p.classes.joinToString("→")}") })
                 }
                 JourneyBar(p.legs.map { it.boardIdx to it.leaveIdx }, r.boardIdx, r.destIdx)
@@ -202,9 +203,9 @@ private fun LazyListScope.planTab(vm: AppViewModel, r: ChartResult) {
 
 private fun LazyListScope.fullSeatsTab(r: ChartResult) {
     if (r.fullSeats.isEmpty()) {
-        item { EmptyNote("No single berth is free for your whole stretch. See the Plan tab for seat-change plans.") }
+        item { EmptyNote(t("No single berth is free for your whole stretch. See the Plan tab for seat-change plans.")) }
     } else {
-        item { SectionTitle("Free for your whole journey (${r.fullSeats.size})") }
+        item { SectionTitle(t("Free for your whole journey") + " (${r.fullSeats.size})") }
         r.fullSeats.groupBy { it.cls }.forEach { (cls, list) ->
             item(key = "full-$cls") {
                 SeatGroupCard("$cls · ${className(cls)}", list, r)
@@ -212,7 +213,7 @@ private fun LazyListScope.fullSeatsTab(r: ChartResult) {
         }
     }
     if (r.partialSeats.isNotEmpty()) {
-        item { SectionTitle("Free for part of your journey (${r.partialSeats.size})") }
+        item { SectionTitle(t("Free for part of your journey") + " (${r.partialSeats.size})") }
         r.partialSeats.groupBy { it.cls }.forEach { (cls, list) ->
             item(key = "part-$cls") {
                 SeatGroupCard("$cls · ${className(cls)}", list, r, startCollapsed = true)
@@ -245,7 +246,7 @@ private fun SeatRow(v: Vacancy, r: ChartResult) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${v.coach} · ${v.berthNo}", fontWeight = FontWeight.Bold, modifier = Modifier.width(96.dp))
             Text(berthName(v.berthCode), modifier = Modifier.weight(1f))
-            if (v.coachPosition > 0) Text("#${v.coachPosition} from engine", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (v.coachPosition > 0) Text("#${v.coachPosition} ${t("from engine")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val extra = buildList {
             add("Free ${r.code(v.fromIdx)} → ${r.code(v.toIdx)}")
@@ -256,6 +257,65 @@ private fun SeatRow(v: Vacancy, r: ChartResult) {
         Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(4.dp))
         JourneyBar(listOf(v.fromIdx to v.toIdx), r.boardIdx, r.destIdx)
+    }
+}
+
+// ------------------------------------------------------------------ Deboarding tab
+
+/**
+ * Station-wise list of berths that become free because their passenger gets off there.
+ * Berths already free when the chart starts are not "deboarding", so the first station
+ * with any vacancy is treated as the chart start and skipped.
+ */
+private fun LazyListScope.deboardingTab(r: ChartResult) {
+    val start = r.vacancies.minOfOrNull { it.fromIdx } ?: 0
+    val byStation = r.vacancies.filter { it.fromIdx > start }.groupBy { it.fromIdx }.toSortedMap()
+    item {
+        Text(
+            t("Berths that become free at each station when passengers get off. Stations between your boarding and destination are highlighted."),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (byStation.isEmpty()) {
+        item { EmptyNote(t("No deboarding vacancies in this chart.")) }
+        return
+    }
+    byStation.forEach { (idx, list) ->
+        item(key = "deb-$idx") {
+            val st = r.stations[idx]
+            val onTrip = idx in r.boardIdx until r.destIdx
+            var open by remember { mutableStateOf(onTrip) }
+            OutlinedCard(
+                onClick = { open = !open },
+                modifier = Modifier.fillMaxWidth(),
+                colors = if (onTrip) CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) else CardDefaults.outlinedCardColors(),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${st.code} · ${st.name}", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${t("Arr")} ${st.arrival.ifBlank { "--" }} · ${list.size} ${t("berths free from here")}" +
+                                    list.groupBy { it.cls }.entries.joinToString(prefix = " (", postfix = ")") { "${it.key} ${it.value.size}" },
+                                style = MaterialTheme.typography.bodySmall, color = VacantGreen,
+                            )
+                        }
+                        Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                    }
+                    AnimatedVisibility(open) {
+                        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            list.sortedWith(compareBy({ it.cls }, { it.coachPosition }, { it.coach }, { it.berthNo })).forEach { v ->
+                                Row {
+                                    Text("${v.coach} · ${v.berthNo}", fontWeight = FontWeight.Bold, modifier = Modifier.width(90.dp))
+                                    Text(berthName(v.berthCode), modifier = Modifier.weight(1f))
+                                    Text("${t("till")} ${r.code(v.toIdx)}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -315,15 +375,15 @@ private fun LazyListScope.chartsTab(vm: AppViewModel, r: ChartResult) {
     item {
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Which chart", style = MaterialTheme.typography.titleSmall)
+                Text(t("Which chart"), style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = vm.chartChoice == 0, onClick = { vm.selectChart(0) }, label = { Text("Latest") })
-                    FilterChip(selected = vm.chartChoice == 1, onClick = { vm.selectChart(1) }, label = { Text("Chart 1") })
+                    FilterChip(selected = vm.chartChoice == 0, onClick = { vm.selectChart(0) }, label = { Text(t("Latest")) })
+                    FilterChip(selected = vm.chartChoice == 1, onClick = { vm.selectChart(1) }, label = { Text(t("Chart 1")) })
                     FilterChip(
                         selected = vm.chartChoice == 2,
                         onClick = { vm.selectChart(2) },
                         enabled = r.composition.chartTwoDate != null,
-                        label = { Text("Chart 2") },
+                        label = { Text(t("Chart 2")) },
                     )
                 }
                 Text(
@@ -335,17 +395,17 @@ private fun LazyListScope.chartsTab(vm: AppViewModel, r: ChartResult) {
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Auto-refresh every 5 minutes", style = MaterialTheme.typography.bodyMedium)
-                        Text("Works while the app stays open", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(t("Auto-refresh every 5 minutes"), style = MaterialTheme.typography.bodyMedium)
+                        Text(t("Works while the app stays open"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = vm.autoRefresh, onCheckedChange = { vm.toggleAutoRefresh() })
                 }
             }
         }
     }
-    item { SectionTitle("Chart history on this phone (${r.history.size})") }
+    item { SectionTitle(t("Chart history on this phone") + " (${r.history.size})") }
     if (r.history.isEmpty()) {
-        item { EmptyNote("No saved snapshots yet.") }
+        item { EmptyNote(t("No saved snapshots yet.")) }
         return
     }
     val idx = r.stations.withIndex().associate { it.value.code to it.index }

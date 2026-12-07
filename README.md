@@ -16,6 +16,19 @@ Android app that reads the public IRCTC reservation chart after it is prepared, 
 - **Coaches:** coaches in order from the engine, each berth drawn as a bar across your stretch.
 - **Charts:** pick Chart 1 or Chart 2. Every refresh is saved on the phone, and each snapshot shows which berths became free or got filled since the previous one. Auto-refresh every 5 minutes while the app is open.
 
+## Added in 2.0
+
+- **Home:** trains between two stations (with swap), live station search, a services grid, "Chart coming up" for recent searches with an **Alert me** button, and search history.
+- **Live status:** station timeline with scheduled and expected times, delay, platform, km, a marker on the current station, date picker, coach position, station alarm, share, Google Maps directions. Refreshes every minute.
+- **Live station board:** trains arriving in the next 2/4/8 hours, an optional "to" station, All/Local/Non Local filter, and Arrived/Departed/Cancelled badges.
+- **PNR status:** you type the answer to IRCTC's captcha. Results can be saved to Trips, shared, or opened in the seat finder with every field filled in.
+- **Deboarding chart:** for each station, the berths that become free when passengers get off there.
+- **Trips:** saved PNRs and past seat searches.
+- **Settings:** English/Hindi, chart and station-alarm notifications, journey reminders, privacy policy, disclaimer, terms.
+- **Speedometer:** speed, max, average and distance from GPS.
+
+Live data comes from the NTES app API (`enquiry.indianrail.gov.in/crisns/AppServAnd`). PNR data comes from `indianrail.gov.in/enquiry`. A background worker runs about every 15 minutes for alerts.
+
 ## How it works
 
 The app calls the same endpoints as https://www.irctc.co.in/online-charts/:
