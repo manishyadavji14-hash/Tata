@@ -160,6 +160,8 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
 
 enum class BoardFilter { All, Local, NonLocal }
 
+enum class BoardSort { Expected, Scheduled }
+
 class BoardViewModel : ViewModel() {
     var station by mutableStateOf("")
         private set
@@ -170,20 +172,23 @@ class BoardViewModel : ViewModel() {
     var hours by mutableStateOf(8)
         private set
     var filter by mutableStateOf(BoardFilter.All)
-    var trains by mutableStateOf<List<BoardTrain>>(emptyList())
+    var sort by mutableStateOf(BoardSort.Expected)
+    var items by mutableStateOf<List<com.livechart.app.data.BoardItem>>(emptyList())
         private set
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var loadedAt by mutableStateOf(0L)
+        private set
 
     fun open(code: String, name: String, h: Int? = null, to: Pair<String, String>? = null) {
-        if (code == station && trains.isNotEmpty() && h == null && to == null) return
+        val same = code == station
         station = code
         stationName = name
-        if (h != null) hours = h
-        if (to != null) toStation = to
-        load()
+        hours = h ?: if (same) hours else 8
+        if (to != null || !same) toStation = to
+        if (!same || items.isEmpty() || to != null) load()
     }
 
     fun setTo(to: Pair<String, String>?) {
@@ -191,9 +196,9 @@ class BoardViewModel : ViewModel() {
         load()
     }
 
+    /** Window is applied on the phone; NTES is always asked for the full 8 hours. */
     fun changeHours(h: Int) {
         hours = h
-        load()
     }
 
     fun load() {
@@ -201,34 +206,32 @@ class BoardViewModel : ViewModel() {
             loading = true
             error = null
             try {
-                val (name, list) = Ntes.client.trainsAtStation(station, hours, toStation?.first)
+                val (name, list) = Ntes.client.trainsAtStation(station, 8, toStation?.first)
                 if (name.isNotBlank()) stationName = name
-                val today = LocalDate.now()
-                trains = list.sortedBy { t ->
-                    val start = TimeUtil.parseNtesDate(t.startDate) ?: today
-                    val exp = expected(t)
-                    TimeUtil.parseNtesTime(exp, start)?.let { java.time.Duration.between(start.atStartOfDay(), it).toMinutes() } ?: Long.MAX_VALUE
-                }
+                val now = TimeUtil.nowIst()
+                items = list.map { com.livechart.app.data.BoardTiming.item(it, now) }
+                    .distinctBy { it.train.number + "|" + it.train.startDate }
+                loadedAt = System.currentTimeMillis()
             } catch (e: Exception) {
                 error = msg(e)
-                trains = emptyList()
+                items = emptyList()
             } finally {
                 loading = false
             }
         }
     }
 
-    fun visible(): List<BoardTrain> = when (filter) {
-        BoardFilter.All -> trains
-        BoardFilter.Local -> trains.filter { it.isLocal }
-        BoardFilter.NonLocal -> trains.filterNot { it.isLocal }
-    }
-
-    companion object {
-        fun isSource(t: BoardTrain) = t.sta.equals("SRC", true) || t.sta.equals("Source", true) || t.eta.equals("SRC", true)
-        fun scheduled(t: BoardTrain) = if (isSource(t)) t.std else t.sta
-        fun expected(t: BoardTrain) = if (isSource(t)) t.etd.ifEmpty { t.std } else t.eta.ifEmpty { t.sta }
-        fun delay(t: BoardTrain) = TimeUtil.delayMinutes(if (isSource(t)) t.delayDep else t.delayArr)
+    fun visible(): List<com.livechart.app.data.BoardItem> {
+        val byType = when (filter) {
+            BoardFilter.All -> items
+            BoardFilter.Local -> items.filter { it.train.isLocal }
+            BoardFilter.NonLocal -> items.filterNot { it.train.isLocal }
+        }
+        val windowed = com.livechart.app.data.BoardTiming.window(byType, hours)
+        return when (sort) {
+            BoardSort.Expected -> windowed.sortedWith(compareBy(nullsLast()) { it.sortAt })
+            BoardSort.Scheduled -> windowed.sortedWith(compareBy(nullsLast()) { it.scheduledAt })
+        }
     }
 }
 

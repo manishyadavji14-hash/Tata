@@ -95,7 +95,7 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
             IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, t("Refresh")) }
             IconButton(onClick = {
                 shareText(ctx, "$liveLbl ${route.code}\n" + vm.visible().take(15).joinToString("\n") {
-                    "${it.number} ${it.name} · $expLbl ${TimeUtil.hhmm(BoardViewModel.expected(it))} · PF ${it.platform}"
+                    "${it.train.number} ${it.train.name} · $expLbl ${it.sortAt?.let { d -> fmt12(d) } ?: "-"} · PF ${it.train.platform}"
                 })
             }) { Icon(Icons.Default.Share, t("Share")) }
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
@@ -126,18 +126,18 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
                 Text(t("Next"), style = MaterialTheme.typography.labelLarge)
                 listOf(2, 4, 8).forEach { h -> FilterChip(selected = vm.hours == h, onClick = { vm.changeHours(h) }, label = { Text("$h ${t("hours")}") }) }
             }
-            Row(Modifier.fillMaxWidth().background(Color(0xFF222222)).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Spacer(Modifier.weight(1f))
-                Text(t("SCHEDULED"), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(80.dp))
-                Text(t("EXPECTED"), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(80.dp))
+            val list = vm.visible()
+            Row(Modifier.fillMaxWidth().background(Color(0xFF222222)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${list.size} ${t("trains")}", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                SortHeader(t("SCHEDULED"), vm.sort == BoardSort.Scheduled) { vm.sort = BoardSort.Scheduled }
+                SortHeader(t("EXPECTED"), vm.sort == BoardSort.Expected) { vm.sort = BoardSort.Expected }
             }
             if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            val list = vm.visible()
             if (!vm.loading && vm.error == null && list.isEmpty()) Text(t("No trains in this time window."), Modifier.padding(16.dp))
             LazyColumn {
-                itemsIndexed(list, key = { i, it -> "${it.number}-${it.startDate}-$i" }) { _, tr ->
-                    BoardRow(tr) { nav.open(Route.Live(tr.number, tr.startDate.ifEmpty { null })) }
+                itemsIndexed(list, key = { i, it -> "${it.train.number}-${it.train.startDate}-$i" }) { _, item ->
+                    BoardRow(item) { nav.open(Route.Live(item.train.number, item.train.startDate.ifEmpty { null })) }
                     HorizontalDivider()
                 }
             }
@@ -147,43 +147,80 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
     if (raw) RawDialog(Ntes.client.lastRaw) { raw = false }
 }
 
+private fun fmt12(d: java.time.LocalDateTime): String =
+    d.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+
+private fun String.titleCase(): String =
+    if (any { it.isLowerCase() }) this else lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
 @Composable
-private fun BoardRow(tr: BoardTrain, onClick: () -> Unit) {
+private fun SortHeader(label: String, active: Boolean, onClick: () -> Unit) {
+    Row(Modifier.width(84.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = if (active) Color.White else Color(0xFF9E9E9E), style = MaterialTheme.typography.labelSmall, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+        if (active) Text(" ▲", color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun BoardRow(item: com.livechart.app.data.BoardItem, onClick: () -> Unit) {
+    val tr = item.train
     val hi = LocalHindi.current
-    val delay = BoardViewModel.delay(tr)
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    val delay = item.delayMin
+    val today = TimeUtil.nowIst().toLocalDate()
+    fun dayTag(d: java.time.LocalDateTime?): String = when (d?.toLocalDate()) {
+        null, today -> ""
+        today.plusDays(1) -> " +1"
+        today.minusDays(1) -> " -1"
+        else -> ""
+    }
+    val gone = item.state == com.livechart.app.data.BoardState.Departed
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .background(if (item.state == com.livechart.app.data.BoardState.AtPlatform) VacantGreen.copy(alpha = 0.08f) else Color.Transparent)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CodeBadge(tr.number)
             Spacer(Modifier.weight(1f))
-            Text(TimeUtil.hhmmTo12h(BoardViewModel.scheduled(tr)), fontWeight = FontWeight.Bold, modifier = Modifier.width(80.dp))
+            Text(item.scheduledAt?.let { fmt12(it) + dayTag(it) } ?: "-", fontWeight = FontWeight.Bold, modifier = Modifier.width(84.dp),
+                color = if (gone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             Text(
-                TimeUtil.hhmmTo12h(BoardViewModel.expected(tr)), fontWeight = FontWeight.Bold,
-                color = if ((delay ?: 0) > 0) LateRed else VacantGreen, modifier = Modifier.width(80.dp),
+                item.expectedAt?.let { fmt12(it) + dayTag(it) } ?: "-", fontWeight = FontWeight.Bold,
+                color = when { delay == null -> MaterialTheme.colorScheme.onSurface; delay > 0 -> LateRed; else -> VacantGreen },
+                modifier = Modifier.width(84.dp),
             )
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (hi && tr.nameHi.length > 2) tr.nameHi else tr.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 2)
-            if (delay != null && delay > 0) Text(TimeUtil.delayText(delay), color = LateRed, style = MaterialTheme.typography.labelMedium)
+            Text(if (hi && tr.nameHi.length > 2) tr.nameHi else tr.name.titleCase(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 2,
+                color = if (gone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            when {
+                delay == null -> {}
+                delay > 0 -> Text(TimeUtil.delayText(delay), color = LateRed, style = MaterialTheme.typography.labelMedium)
+                delay < 0 -> Text("${-delay} ${t("mins early")}", color = VacantGreen, style = MaterialTheme.typography.labelMedium)
+                else -> Text(t("On time"), color = VacantGreen, style = MaterialTheme.typography.labelMedium)
+            }
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).background(VacantGreen, CircleShape)); Spacer(Modifier.size(8.dp))
-                    Text(tr.sourceName.ifEmpty { tr.source }, style = MaterialTheme.typography.bodyMedium)
+                    Text(tr.sourceName.ifEmpty { tr.source }.titleCase(), style = MaterialTheme.typography.bodyMedium)
                 }
                 Box(Modifier.padding(start = 3.dp).width(2.dp).height(12.dp).background(Color.Gray))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).background(LateRed, CircleShape)); Spacer(Modifier.size(8.dp))
-                    Text(tr.destinationName.ifEmpty { tr.destination }, style = MaterialTheme.typography.bodyMedium)
+                    Text(tr.destinationName.ifEmpty { tr.destination }.titleCase(), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
                 if (tr.platform.isNotEmpty() && tr.platform != "0") Text("${t("Platform")} ${tr.platform}")
                 val (label, color) = when {
-                    tr.cancelled -> t("CANCELLED") to LateRed
+                    item.state == com.livechart.app.data.BoardState.Cancelled -> t("CANCELLED") to LateRed
                     tr.diverted -> t("DIVERTED") to Color(0xFFE0A100)
-                    tr.departed -> t("DEPARTED") to LateRed
-                    tr.arrived -> t("ARRIVED") to VacantGreen
+                    item.state == com.livechart.app.data.BoardState.Departed -> t("DEPARTED") to LateRed
+                    item.state == com.livechart.app.data.BoardState.AtPlatform -> t("AT PLATFORM") to VacantGreen
+                    item.startsHere -> t("STARTS HERE") to Color(0xFF1565C0)
+                    item.endsHere -> t("ENDS HERE") to Color(0xFF6A1B9A)
                     else -> "" to Color.Transparent
                 }
                 if (label.isNotEmpty()) {

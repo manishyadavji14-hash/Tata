@@ -166,5 +166,6 @@ By using Livechart you agree that:
         "Running now" to "अभी चल रही", "Started" to "शुरू", "Probably here (estimated, not yet reported)" to "शायद यहाँ है (अनुमान, अभी रिपोर्ट नहीं)",
         "NTES report just now" to "NTES रिपोर्ट अभी", "NTES report" to "NTES रिपोर्ट", "min old" to "मिनट पुरानी", "position estimated" to "स्थिति अनुमानित",
         "Probably at" to "शायद यहाँ", "Checked" to "जाँचा", "Last NTES report" to "आख़िरी NTES रिपोर्ट",
+        "mins early" to "मिनट पहले", "AT PLATFORM" to "प्लेटफ़ॉर्म पर", "STARTS HERE" to "यहाँ से शुरू", "ENDS HERE" to "यहाँ समाप्त",
     )
 }
