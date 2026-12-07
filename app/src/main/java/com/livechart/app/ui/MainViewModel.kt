@@ -49,6 +49,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var routes by mutableStateOf(store.routes())
         private set
+    var favourites by mutableStateOf(store.favourites)
+        private set
+
+    fun toggleFavourite(trainNo: String) {
+        favourites = if (trainNo in favourites) favourites - trainNo else favourites + trainNo
+        store.favourites = favourites
+    }
 
     fun removeRoute(savedAt: Long) {
         store.removeRoute(savedAt)

@@ -220,5 +220,9 @@ By using Livechart you agree that:
         "No trains yet. Search a train's live status, or pick a station to see trains near it." to "अभी कोई ट्रेन नहीं। किसी ट्रेन की लाइव स्थिति खोजें, या पास की ट्रेनें देखने के लिए स्टेशन चुनें।",
         "No running trains found near this station." to "इस स्टेशन के पास कोई चलती ट्रेन नहीं मिली।", "Could not place any train. NTES may be busy; try Refresh." to "कोई ट्रेन नक्शे पर नहीं आ सकी। NTES व्यस्त हो सकता है; रीफ़्रेश करें।",
         "Station alarms, chart alerts, alarm test" to "स्टेशन अलार्म, चार्ट सूचना, अलार्म जाँच",
+        "All trains" to "सभी ट्रेनें", "Favourites" to "पसंदीदा", "Mine" to "मेरी", "Rail lines" to "रेल लाइनें", "Go to station" to "स्टेशन पर जाएँ",
+        "min late" to "मिनट देर", "Favourite" to "पसंदीदा", "Add to favourites" to "पसंदीदा में जोड़ें",
+        "Positions are estimated from NTES reports and move every 20 s; data refreshes every 2 min." to "स्थिति NTES रिपोर्ट से अनुमानित है, हर 20 सेकंड चलती है; डेटा हर 2 मिनट में ताज़ा होता है।",
+        "Zoom in on a region to load the trains there." to "उस इलाके की ट्रेनें देखने के लिए ज़ूम इन करें।", "No running trains found here yet. Try zooming or Refresh." to "यहाँ अभी कोई चलती ट्रेन नहीं मिली। ज़ूम करें या रीफ़्रेश करें।",
     )
 }

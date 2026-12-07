@@ -21,11 +21,36 @@ object StationDb {
         }
     }
 
-    internal fun parse(lines: Sequence<String>): Map<String, Info> =
-        lines.filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { l ->
+    /** Stations renamed after 2016 (old code -> new code, new name). */
+    private val RENAMED = mapOf(
+        "ALD" to ("PRYJ" to "Prayagraj Jn"),
+        "ALY" to ("PRRB" to "Prayagraj Rambagh"),
+        "COI" to ("PCOI" to "Prayagraj Chheoki"),
+        "MGS" to ("DDU" to "Pt. Deen Dayal Upadhyaya Jn"),
+        "FD" to ("AYM" to "Ayodhya Cantt"),
+        "JHS" to ("VGLJ" to "Virangana Lakshmibai Jhansi Jn"),
+        "HBJ" to ("RKMP" to "Rani Kamlapati"),
+        "CSTM" to ("CSMT" to "Chhatrapati Shivaji Maharaj Terminus"),
+        "MUV" to ("BSBS" to "Banaras"),
+        "IDH" to ("SIRN" to "Shivaji Nagar"),
+    )
+    private val OLD_CODES = RENAMED.keys
+
+    internal fun parse(lines: Sequence<String>): Map<String, Info> {
+        val m = lines.filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { l ->
             val p = l.split("|")
             if (p.size < 4) null else Info(p[0], titleCase(p[1]), p[2].toDoubleOrNull(), p[3].toDoubleOrNull())
-        }.associateBy { it.code }
+        }.associateBy { it.code }.toMutableMap()
+        RENAMED.forEach { (old, nw) ->
+            val o = m[old] ?: return@forEach
+            val cur = m[nw.first]
+            if (cur == null || cur.lat == null) m[nw.first] = o.copy(code = nw.first, name = nw.second)
+        }
+        return m
+    }
+
+    /** True for signal cabins and block huts, which have no train board. */
+    fun isCabin(i: Info): Boolean = i.name.contains("cabin", true) || i.name.contains("block hut", true) || i.name.endsWith(" Bh")
 
     /** For tests: load from a file path. */
     internal fun loadFile(path: String) { map = java.io.File(path).useLines { parse(it) } }
@@ -48,6 +73,9 @@ object StationDb {
             }
         }
     }
+
+    fun inBox(south: Double, north: Double, west: Double, east: Double): List<Info> =
+        map.values.filter { it.code !in OLD_CODES && it.lat != null && it.lon != null && it.lat in south..north && it.lon in west..east }
 
     /** Great-circle distance in km. */
     fun km(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {

@@ -1,26 +1,23 @@
 package com.livechart.app.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.livechart.app.data.LivePosition
 import com.livechart.app.data.LiveStatus
-import com.livechart.app.data.NtesClient
 import com.livechart.app.data.StationDb
 import com.livechart.app.data.TimeUtil
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.time.Duration
-import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 
 /** A train placed on the map. */
 data class MapTrain(
@@ -39,9 +36,36 @@ data class MapTrain(
     /** Halts with known coordinates, for drawing the route. */
     val route: List<Pair<Double, Double>>,
     val passedCount: Int,
+    val fetchedAt: Long,
 )
 
+data class Viewport(val south: Double, val north: Double, val west: Double, val east: Double, val zoom: Double) {
+    fun contains(lat: Double, lon: Double) = lat in south..north && lon in west..east
+    /** Slightly larger area so trains just outside the edge are ready when you pan. */
+    fun grown(f: Double = 0.25): Viewport {
+        val dl = (north - south) * f; val dg = (east - west) * f
+        return copy(south = south - dl, north = north + dl, west = west - dg, east = east + dg)
+    }
+}
+
+/**
+ * Finds trains anywhere on the map, without a central "all trains" feed:
+ *  1. For the visible area, pick a handful of well-spread stations (major junctions
+ *     first) and read their NTES boards to discover which trains are around.
+ *  2. Fetch each discovered train's live status (cached 2 minutes).
+ *  3. Every 20 s, move trains along from their last report (no network).
+ *  4. Every 2 minutes, refresh trains in view and favourites.
+ * Everything is cached on the phone, so panning back is instant.
+ */
 class MapViewModel : ViewModel() {
+
+    private data class Cached(val status: LiveStatus, val at: Long)
+
+    private val statusCache = ConcurrentHashMap<String, Cached>()
+    private val boardCache = ConcurrentHashMap<String, Pair<Long, List<Pair<String, String>>>>()
+    private val failed = ConcurrentHashMap<String, Long>()
+    private val gate = Semaphore(5)
+
     var trains by mutableStateOf<List<MapTrain>>(emptyList())
         private set
     var loading by mutableStateOf(false)
@@ -50,101 +74,198 @@ class MapViewModel : ViewModel() {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    /** "station" = trains near a station, "mine" = my trains. */
-    var source by mutableStateOf("mine")
+    var viewport by mutableStateOf<Viewport?>(null)
         private set
-    var station by mutableStateOf<Pair<String, String>?>(null)
+    var scanned by mutableIntStateOf(0)
         private set
-    var focus by mutableStateOf<String?>(null)
-    var missing by mutableStateOf(0)
-        private set
-    private var job: Job? = null
-    private var auto: Job? = null
-    private var lastMine: List<String> = emptyList()
+    /** "all", "fav" or "mine". */
+    var filter by mutableStateOf("all")
 
-    fun showMine(trainNos: List<String>, focusTrain: String? = null) {
-        source = "mine"
-        lastMine = trainNos.distinct().take(25)
-        focus = focusTrain
-        load()
+    private var favourites: Set<String> = emptySet()
+    private var mine: List<String> = emptyList()
+    private var scanJob: Job? = null
+    private var ticker: Job? = null
+
+    fun setLists(fav: Set<String>, myTrains: List<String>) {
+        val newFav = fav - favourites
+        favourites = fav
+        mine = myTrains
+        if (newFav.isNotEmpty()) viewModelScope.launch { fetchAll(newFav.map { it to null }, force = false) ; publish() }
+        publish()
     }
 
-    fun showStation(code: String, name: String) {
-        source = "station"
-        station = code to name
-        load()
+    fun start() {
+        if (ticker != null) return
+        ticker = viewModelScope.launch {
+            var n = 0
+            while (isActive) {
+                delay(20_000)
+                n++
+                publish() // move trains by time
+                if (n % 6 == 0) refreshVisible() // every 2 minutes
+            }
+        }
+        // Favourites and my trains are always tracked.
+        viewModelScope.launch { fetchAll((favourites + mine).map { it to null }, force = false); publish() }
     }
 
-    fun refresh() = load()
+    fun stop() { ticker?.cancel(); ticker = null }
 
-    fun startAuto() {
-        if (auto != null) return
-        auto = viewModelScope.launch { while (isActive) { delay(120_000); load(quiet = true) } }
+    /** Called (debounced) whenever the map moves or zooms. */
+    fun onViewport(v: Viewport) {
+        viewport = v
+        publish()
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            delay(700)
+            scan(v)
+        }
     }
 
-    fun stopAuto() { auto?.cancel(); auto = null }
+    fun refreshNow() {
+        viewport?.let { v ->
+            boardCache.clear()
+            scanJob?.cancel()
+            scanJob = viewModelScope.launch { scan(v, force = true) }
+        }
+    }
 
-    private fun load(quiet: Boolean = false) {
-        job?.cancel()
-        job = viewModelScope.launch {
-            loading = true
-            if (!quiet) error = null
-            try {
-                // (trainNo, startDate?) pairs to locate
-                val targets: List<Pair<String, String?>> = when (source) {
-                    "station" -> {
-                        val st = station ?: return@launch
-                        progress = "Finding trains near ${st.second}…"
-                        val (_, list) = Ntes.client.trainsAtStation(st.first, 4, null)
-                        list.filterNot { it.cancelled }.map { it.number to it.startDate.ifEmpty { null } }.distinct().take(30)
+    private suspend fun refreshVisible() {
+        val v = viewport?.grown() ?: return
+        val visible = statusCache.values.mapNotNull { c -> place(c.status, c.at)?.takeIf { v.contains(it.lat, it.lon) }?.let { c.status.trainNo to c.status.startDate } }
+        fetchAll(visible + (favourites + mine).map { it to null }, force = true)
+        publish()
+        scan(viewport ?: return)
+    }
+
+    private suspend fun scan(v: Viewport, force: Boolean = false) {
+        loading = true
+        error = null
+        try {
+            val stations = pickStations(v)
+            progress = "Checking ${stations.size} stations in view…"
+            val found = LinkedHashMap<String, String>()
+            var i = 0
+            for (st in stations) {
+                val list = board(st.code)
+                list.forEach { (no, sd) -> found.putIfAbsent(no, sd) }
+                i++
+                progress = "Checked $i/${stations.size} stations · ${found.size} trains found"
+            }
+            // Fetch trains not yet cached (or stale), favourites first; cap per scan.
+            val cap = if (v.zoom >= 9) 70 else 45
+            val todo = found.entries.map { it.key to it.value }
+                .sortedBy { if (it.first in favourites) 0 else 1 }
+                .take(cap)
+            fetchAll(todo, force)
+            scanned = found.size
+            publish()
+            if (trains.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message
+        } finally {
+            loading = false
+            progress = ""
+        }
+    }
+
+    /** Spread stations over a 3x3 grid of the view; junctions and big stations win. */
+    internal fun pickStations(v: Viewport): List<StationDb.Info> {
+        val inView = StationDb.inBox(v.south, v.north, v.west, v.east).filterNot { StationDb.isCabin(it) }
+        if (inView.isEmpty()) return emptyList()
+        fun score(s: StationDb.Info): Int {
+            val n = s.name.lowercase()
+            var sc = 0
+            if (s.code in MAJOR) sc += 100
+            if (n.endsWith(" jn") || n.contains("junction") || n.contains(" jn ")) sc += 30
+            if (n.contains("central") || n.contains("terminal") || n.contains("cantt")) sc += 15
+            if (s.code.length <= 3) sc += 5
+            return sc
+        }
+        val grid = when { v.zoom >= 10 -> 4; v.zoom >= 7 -> 3; else -> 3 }
+        val perCell = if (v.zoom >= 9) 2 else 1
+        val dLat = (v.north - v.south) / grid
+        val dLon = (v.east - v.west) / grid
+        val picked = ArrayList<StationDb.Info>()
+        for (r in 0 until grid) for (c in 0 until grid) {
+            val cell = inView.filter {
+                it.lat!! >= v.south + r * dLat && it.lat < v.south + (r + 1) * dLat &&
+                    it.lon!! >= v.west + c * dLon && it.lon < v.west + (c + 1) * dLon
+            }
+            picked += cell.sortedByDescending { score(it) }.take(perCell)
+        }
+        // At country/state zoom only real hubs are worth asking.
+        val filtered = if (v.zoom < 7) picked.filter { score(it) >= 30 } else picked
+        return filtered.sortedByDescending { score(it) }.take(if (v.zoom >= 9) 14 else 9)
+    }
+
+    private suspend fun board(code: String): List<Pair<String, String>> {
+        boardCache[code]?.let { (t, l) -> if (System.currentTimeMillis() - t < 5 * 60_000) return l }
+        val list = runCatching {
+            gate.withPermit { Ntes.client.trainsAtStation(code, 2, null).second }
+                .filterNot { it.cancelled }
+                .filter { it.startDate.isNotEmpty() }
+                .map { it.number to it.startDate }
+        }.getOrDefault(emptyList())
+        boardCache[code] = System.currentTimeMillis() to list
+        return list
+    }
+
+    private suspend fun fetchAll(items: List<Pair<String, String?>>, force: Boolean) {
+        val now = System.currentTimeMillis()
+        val todo = items.distinctBy { it.first }.filter { (no, _) ->
+            val c = statusCache[no]
+            val f = failed[no]
+            (force || c == null || now - c.at > 2 * 60_000) && (f == null || now - f > 10 * 60_000)
+        }
+        if (todo.isEmpty()) return
+        var done = 0
+        kotlinx.coroutines.coroutineScope {
+            todo.map { (no, sd) ->
+                launch {
+                    gate.withPermit {
+                        val ok = runCatching {
+                            val start = sd ?: Ntes.client.instances(no).second.firstOrNull { it.status == 1 }?.startDate
+                            if (start == null) null else Ntes.client.liveStatus(no, start)
+                        }.getOrNull()
+                        if (ok != null) statusCache[no] = Cached(ok, System.currentTimeMillis()) else failed[no] = System.currentTimeMillis()
+                        done++
+                        if (todo.size > 3) progress = "Locating trains $done/${todo.size}"
+                        if (done % 8 == 0) publish()
                     }
-                    else -> lastMine.map { it to null }
                 }
-                if (targets.isEmpty()) {
-                    trains = emptyList()
-                    error = if (source == "mine") "No trains yet. Search a train's live status, or pick a station to see trains near it." else "No running trains found near this station."
-                    return@launch
-                }
-                val gate = Semaphore(4)
-                var done = 0
-                val located = coroutineScope {
-                    targets.map { (no, sd) ->
-                        async {
-                            gate.withPermit {
-                                val r = runCatching { locate(no, sd) }.getOrNull()
-                                done++
-                                progress = "Locating trains $done/${targets.size}"
-                                r
-                            }
-                        }
-                    }.awaitAll()
-                }
-                trains = located.filterNotNull()
-                missing = located.count { it == null }
-                if (trains.isEmpty()) error = "Could not place any train. NTES may be busy; try Refresh."
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message
-            } finally {
-                loading = false
-                progress = ""
             }
         }
     }
 
-    private suspend fun locate(no: String, startDate: String?): MapTrain? {
-        val sd = startDate ?: run {
-            val (_, inst) = Ntes.client.instances(no)
-            inst.firstOrNull { it.status == 1 }?.startDate ?: return null // only running trains
+    /** Rebuild markers from the cache (also moves trains along by time). */
+    private fun publish() {
+        val all = statusCache.values.mapNotNull { place(it.status, it.at) }
+        trains = when (filter) {
+            "fav" -> all.filter { it.trainNo in favourites }
+            "mine" -> all.filter { it.trainNo in mine || it.trainNo in favourites }
+            else -> all
         }
-        val s = Ntes.client.liveStatus(no, sd)
-        return place(s)
     }
 
+    fun applyFilter(f: String) { filter = f; publish() }
+
     companion object {
+        /** Big junctions and terminals used when the map is zoomed out. */
+        val MAJOR = setOf(
+            "NDLS", "DLI", "NZM", "ANVT", "GZB", "HWH", "SDAH", "CSMT", "LTT", "MMCT", "BDTS", "MAS", "MS", "SBC", "YPR", "SC", "HYB", "KCG",
+            "BZA", "NGP", "ET", "BPL", "JHS", "CNB", "PRYJ", "DDU", "PNBE", "DNR", "LKO", "LJN", "GKP", "BSB", "ASN", "KGP", "BBS", "VSKP",
+            "RJY", "KZJ", "WL", "GTL", "DMM", "ERS", "TVC", "CBE", "ED", "SA", "JTJ", "KPD", "RU", "AJJ", "PUNE", "DD", "MMR", "BSL", "AK",
+            "NK", "BRC", "ADI", "ST", "RTM", "KOTA", "SWM", "JP", "AII", "MTJ", "AGC", "GWL", "TDL", "BKN", "BTI", "UMB", "LDH", "JUK", "JAT",
+            "MB", "BE", "SRE", "MTC", "HW", "DDN", "KYN", "IGP", "MAO", "UBL", "GNT", "TPTY", "MDU", "TEN", "CAPE", "MAQ", "CLT", "SRR", "PGT",
+            "RNC", "TATA", "BKSC", "DHN", "GAYA", "BJU", "MFP", "GHY", "NJP", "KIR", "MLDT", "BGP", "JBP", "KTE", "SGO", "R", "BSP", "DURG",
+            "G", "VGLJ", "RKMP", "AYM", "PRRB", "BINA", "UJN", "INDB", "NAD", "ABR", "PNU", "BME", "JU", "JSM", "BKN", "HSR", "RE", "FZR", "ASR", "PTK", "SVDK", "KLK", "CDG",
+        )
+
         /** Latitude/longitude of a train from its last NTES report, moved along by time. */
-        fun place(s: LiveStatus): MapTrain? {
+        fun place(s: LiveStatus, fetchedAt: Long = System.currentTimeMillis()): MapTrain? {
             val est = LivePosition.estimate(s)
             val p = est.position ?: return null
             if (p.notStarted || s.reachedDestination) return null
@@ -157,7 +278,6 @@ class MapViewModel : ViewModel() {
                 p.atStation && a != null -> a
                 n != null && (reported ?: a) != null -> {
                     val from = reported ?: a!!
-                    // fraction from the reported station towards the next halt, by time
                     val f = run {
                         val at = est.reportAt; val eta = est.nextEta
                         if (at != null && eta != null && eta.isAfter(at)) {
@@ -183,6 +303,7 @@ class MapViewModel : ViewModel() {
                 nextEta = est.nextEta?.let { TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) },
                 reportAgeMin = est.reportAgeMin, estimated = p.estimated, atStation = p.atStation,
                 route = route, passedCount = s.stops.take(p.anchorIdx + 1).count { StationDb.latLon(it.code) != null },
+                fetchedAt = fetchedAt,
             )
         }
     }

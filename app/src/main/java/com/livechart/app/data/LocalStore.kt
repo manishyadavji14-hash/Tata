@@ -120,6 +120,11 @@ class LocalStore(context: Context) {
 
     fun removeTrip(pnr: String) = save("trips", list("trips").filter { it.s("pnr") != pnr })
 
+    // ---- favourite trains (map)
+    var favourites: Set<String>
+        get() = p.getStringSet("favTrains", emptySet())?.toSet() ?: emptySet()
+        set(v) = p.edit().putStringSet("favTrains", v).apply()
+
     // ---- saved routes
     fun routes(): List<SavedRoute> = list("routes").map {
         SavedRoute(it.s("trainNo"), it.s("trainName"), it.s("date"), it.s("from"), it.s("to"), it.s("legs"), it.optLong("savedAt"))
