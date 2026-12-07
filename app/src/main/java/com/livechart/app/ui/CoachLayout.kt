@@ -49,7 +49,7 @@ import androidx.compose.ui.window.DialogProperties
 /** One coach in the rake, in order from the engine. */
 data class RakeCoach(val label: String, val cls: String)
 
-enum class BerthState { FullFree, PartFree, Unknown }
+enum class BerthState { FullFree, PartFree, Booked, Unknown }
 
 /** Builds the rake from NTES strings like "ENG-SLRD-GEN-S7-S6" and "ENG-SLRD-GEN-SL-SL". */
 fun rakeFrom(position: String, classes: String): List<RakeCoach> {
@@ -91,12 +91,12 @@ fun coachColor(cls: String): Color {
     }
 }
 
-private data class Seat(val no: Int, val code: String)
+internal data class Seat(val no: Int, val code: String)
 
 /** A bay ("cabin") with seats on the main side (rows) and on the side. */
-private data class Bay(val main: List<List<Seat>>, val side: List<Seat>)
+internal data class Bay(val main: List<List<Seat>>, val side: List<Seat>)
 
-private fun bays(cls: String, minBerths: Int): List<Bay>? {
+internal fun bays(cls: String, minBerths: Int): List<Bay>? {
     fun count(default: Int, per: Int) = maxOf(default, (minBerths + per - 1) / per)
     return when (cls.uppercase()) {
         "SL", "3A", "3E" -> {
@@ -143,6 +143,7 @@ fun CoachLayoutDialog(
     rake: List<RakeCoach>,
     initial: Int,
     vacancy: Map<String, Map<Int, BerthState>>,
+    onBerth: ((coach: RakeCoach, berthNo: Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -193,6 +194,7 @@ fun CoachLayoutDialog(
                     Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Legend(VacantGreen, t("Free whole journey"))
                         Legend(SwitchAmber, t("Free part of the way"))
+                        if (states.values.any { it == BerthState.Booked }) Legend(Color(0xFF5B2C33), t("Booked"))
                     }
                 }
                 val layout = coach?.let { bays(it.cls, states.keys.maxOrNull() ?: 0) }
@@ -204,7 +206,7 @@ fun CoachLayoutDialog(
                 } else {
                     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item { Spacer(Modifier.height(4.dp)) }
-                        items(layout) { bay -> BayView(bay, states) }
+                        items(layout) { bay -> BayView(bay, states) { no -> onBerth?.invoke(coach!!, no) } }
                         item { Spacer(Modifier.height(24.dp)) }
                     }
                 }
@@ -223,30 +225,32 @@ private fun Legend(c: Color, label: String) {
 }
 
 @Composable
-private fun BayView(bay: Bay, states: Map<Int, BerthState>) {
+internal fun BayView(bay: Bay, states: Map<Int, BerthState>, onClick: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().border(BorderStroke(1.dp, Color(0xFF3A3D45)), RoundedCornerShape(6.dp)).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             bay.main.forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { row.forEach { SeatBox(it, states[it.no]) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { row.forEach { SeatBox(it, states[it.no]) { onClick(it.no) } } }
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { bay.side.forEach { SeatBox(it, states[it.no]) } }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { bay.side.forEach { SeatBox(it, states[it.no]) { onClick(it.no) } } }
     }
 }
 
 @Composable
-private fun SeatBox(seat: Seat, state: BerthState?) {
+private fun SeatBox(seat: Seat, state: BerthState?, onClick: () -> Unit) {
     val bg = when (state) {
         BerthState.FullFree -> VacantGreen
         BerthState.PartFree -> SwitchAmber
+        BerthState.Booked -> Color(0xFF5B2C33)
         else -> Color(0xFF2C2F36)
     }
     Column(
-        Modifier.width(58.dp).background(bg, RoundedCornerShape(4.dp)).border(1.dp, Color(0xFF4A4E58), RoundedCornerShape(4.dp)).padding(vertical = 6.dp),
+        Modifier.width(58.dp).background(bg, RoundedCornerShape(6.dp)).border(1.dp, Color(0xFF4A4E58), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("${seat.no}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)

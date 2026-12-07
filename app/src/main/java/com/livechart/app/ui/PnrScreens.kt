@@ -199,6 +199,23 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
                 }
             }
         }
+        Text(t("My routes"), style = MaterialTheme.typography.titleMedium)
+        if (nav.routes.isEmpty()) Text(t("Tap \"Save as my route\" on a journey path to keep it here."), style = MaterialTheme.typography.bodySmall)
+        nav.routes.forEach { rt ->
+            Card(onClick = {
+                chart.prefill(rt.trainNo, rt.from, rt.to, runCatching { LocalDate.parse(rt.date) }.getOrNull(), null, autoSearch = true)
+                nav.goTab(Tab.Seats)
+            }) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${rt.trainNo} ${rt.trainName}", fontWeight = FontWeight.Bold)
+                        Text("${rt.date} · ${rt.from} → ${rt.to}", style = MaterialTheme.typography.bodySmall)
+                        Text(rt.legs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { nav.removeRoute(rt.savedAt) }) { Icon(Icons.Default.Delete, t("Remove")) }
+                }
+            }
+        }
         Text(t("Seat searches"), style = MaterialTheme.typography.titleMedium)
         if (nav.journeys.isEmpty()) Text(t("Journeys you search for vacant seats appear here."), style = MaterialTheme.typography.bodySmall)
         nav.journeys.forEach { j ->

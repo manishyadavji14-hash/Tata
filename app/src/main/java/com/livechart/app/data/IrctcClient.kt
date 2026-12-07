@@ -205,4 +205,35 @@ class IrctcClient(context: Context) {
             )
         }
     }
+
+    /** Full chart of one coach: every berth with its booked and free segments. */
+    suspend fun coachLayout(trainNo: String, boarding: String, comp: Composition, coach: String, cls: String): List<CoachBerth> {
+        val body = JSONObject()
+            .put("trainNo", trainNo)
+            .put("boardingStation", boarding)
+            .put("remoteStation", comp.remote)
+            .put("trainSourceStation", comp.from)
+            .put("jDate", comp.trainStartDate)
+            .put("coach", coach)
+            .put("cls", cls)
+            .toString()
+        val obj = parseObject(send("POST", "/online-charts/api/coachComposition", emptyMap(), body), "coach $coach")
+        val bdd = obj.optJSONArray("bdd") ?: JSONArray()
+        return (0 until bdd.length()).mapNotNull { i ->
+            val b = bdd.optJSONObject(i) ?: return@mapNotNull null
+            val bsd = b.optJSONArray("bsd") ?: JSONArray()
+            val segs = (0 until bsd.length()).mapNotNull { k ->
+                val g = bsd.optJSONObject(k) ?: return@mapNotNull null
+                BerthSegment(g.optString("from").trim(), g.optString("to").trim(), g.optString("quota").trim().takeIf { it != "null" }.orEmpty(), g.optBoolean("occupancy", true))
+            }
+            val no = b.optInt("berthNo", b.optInt("berthNumber", 0))
+            if (no <= 0) null else CoachBerth(
+                berthNo = no,
+                code = b.optString("berthCode").trim(),
+                cabin = (b.optString("cabinCoupeNameNo").ifBlank { b.optString("cabinCoupe") }).trim().takeIf { it.isNotEmpty() && it != "null" },
+                enabled = b.opt("enable").let { it == null || it == JSONObject.NULL || it == true || it == 1 || it.toString().equals("true", true) || it.toString() == "1" },
+                segments = segs,
+            )
+        }.sortedBy { it.berthNo }
+    }
 }

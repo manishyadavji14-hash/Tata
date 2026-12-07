@@ -18,6 +18,7 @@ object Lang {
 
     /** Long English texts referenced by key. */
     private val EN = mapOf(
+        "CHART_INFO" to "Chart 1 is prepared about 4 hours before the train leaves its first station. Chart 2 is prepared about 30 minutes before departure, after current booking and cancellations. Big stations down the route make their own charts, so vacancies can change at each charting station.",
         "LEGAL_PRIVACY" to """
 Livechart does not ask you to log in and does not collect personal data.
 
@@ -167,5 +168,32 @@ By using Livechart you agree that:
         "NTES report just now" to "NTES रिपोर्ट अभी", "NTES report" to "NTES रिपोर्ट", "min old" to "मिनट पुरानी", "position estimated" to "स्थिति अनुमानित",
         "Probably at" to "शायद यहाँ", "Checked" to "जाँचा", "Last NTES report" to "आख़िरी NTES रिपोर्ट",
         "mins early" to "मिनट पहले", "AT PLATFORM" to "प्लेटफ़ॉर्म पर", "STARTS HERE" to "यहाँ से शुरू", "ENDS HERE" to "यहाँ समाप्त",
+        "CHART_INFO" to "चार्ट 1 ट्रेन के पहले स्टेशन से छूटने के लगभग 4 घंटे पहले बनता है। चार्ट 2 प्रस्थान से लगभग 30 मिनट पहले, करंट बुकिंग और कैंसिलेशन के बाद बनता है। रास्ते के बड़े स्टेशन अपना चार्ट बनाते हैं, इसलिए हर चार्ट स्टेशन पर खाली सीटें बदल सकती हैं।",
+        "Journey options" to "यात्रा विकल्प", "Overview" to "सारांश", "Paths" to "रास्ते", "All Seats" to "सभी सीटें", "History" to "इतिहास",
+        "About charts" to "चार्ट के बारे में", "not yet" to "अभी नहीं", "checked" to "जाँचा", "Could not load" to "लोड नहीं हुआ",
+        "YOUR JOURNEY" to "आपकी यात्रा", "berths free the whole way" to "बर्थ पूरे रास्ते खाली", "free for part of the way" to "रास्ते के कुछ हिस्से में खाली",
+        "See" to "देखें", "journey paths" to "यात्रा रास्ते", "By class" to "श्रेणी अनुसार", "Your journey, per class. Tap one to see its seats." to "आपकी यात्रा, हर श्रेणी में। सीटें देखने के लिए टैप करें।",
+        "your class" to "आपकी श्रेणी", "whole" to "पूरा", "part" to "आंशिक", "Free part way" to "आंशिक खाली",
+        "Coach map" to "कोच नक्शा", "Berths free on your journey, by coach. Tap a coach." to "हर कोच में आपकी यात्रा के लिए खाली बर्थ। कोच पर टैप करें।",
+        "Most room" to "सबसे ज़्यादा जगह", "Big number: free the whole way. +N: free part of the way. Thick green border: has whole-way berths." to "बड़ी संख्या: पूरे रास्ते खाली। +N: आंशिक खाली। मोटा हरा बॉर्डर: पूरे रास्ते वाली बर्थ है।",
+        "Free berths, leg by leg" to "हर हिस्से में खाली बर्थ", "tightest" to "सबसे कम", "berths free" to "बर्थ खाली", "Plenty (30+)" to "भरपूर (30+)", "Some" to "कुछ", "None" to "कोई नहीं",
+        "How free it stays" to "रास्ते में कितनी खाली", "Berths free on each leg of your journey" to "आपकी यात्रा के हर हिस्से में खाली बर्थ", "Max" to "अधिकतम", "Tightest" to "सबसे तंग", "free" to "खाली",
+        "Direct journey" to "सीधी यात्रा", "Seat hopping path" to "सीट बदलकर यात्रा", "Partial path" to "आंशिक रास्ता", "One seat for entire journey" to "पूरी यात्रा के लिए एक सीट",
+        "seats to complete journey" to "सीटों में पूरी यात्रा", "of the journey with a seat" to "यात्रा सीट के साथ", "Best" to "सबसे अच्छा", "change" to "बदलाव", "changes" to "बदलाव",
+        "Verified against chart" to "चार्ट से जाँचा", "Other class: ask TTE" to "दूसरी श्रेणी: TTE से पूछें", "Switch seat at" to "यहाँ सीट बदलें", "Destination reached" to "गंतव्य पहुँचे",
+        "Saved to Trips → My routes" to "यात्राएँ → मेरे रास्ते में सहेजा गया", "Save as my route" to "मेरे रास्ते में सहेजें", "stays free after your stop" to "आपके स्टेशन के बाद भी खाली",
+        "More seats for this segment" to "इस हिस्से के लिए और सीटें", "Hide" to "छिपाएँ", "See all" to "सभी देखें",
+        "No vacant berth on this stretch. Stay on your own ticket or ask the TTE." to "इस हिस्से में कोई खाली बर्थ नहीं। अपने टिकट पर रहें या TTE से पूछें।",
+        "Coaches are listed by class, not by their real position in the train. Check coach position at the station." to "कोच श्रेणी के क्रम में हैं, ट्रेन में असली स्थिति नहीं। स्टेशन पर कोच की स्थिति जाँचें।",
+        "All classes" to "सभी श्रेणियाँ", "Total" to "कुल", "Whole way" to "पूरा रास्ता", "Partial" to "आंशिक", "Vacant" to "खाली", "Booked" to "बुक", "Unknown" to "अज्ञात",
+        "Tap a coach above for its full chart, including booked berths." to "बुक बर्थ सहित पूरा चार्ट देखने के लिए ऊपर कोच पर टैप करें।", "No berths match this filter." to "इस फ़िल्टर में कोई बर्थ नहीं।",
+        "more. Use the filters to narrow down." to "और। फ़िल्टर से छाँटें।", "berths in full coach chart" to "बर्थ पूरे कोच चार्ट में", "Loading full coach chart…" to "पूरा कोच चार्ट लोड हो रहा है…",
+        "Showing vacant berths only (full chart not loaded)" to "केवल खाली बर्थ (पूरा चार्ट लोड नहीं)", "Layout" to "लेआउट", "List" to "सूची", "Cabin" to "केबिन",
+        "Route coverage" to "रास्ता कवरेज", "Seat segment not received for your stretch" to "आपके हिस्से का सीट डेटा नहीं मिला", "Booked on your whole stretch" to "आपके पूरे हिस्से में बुक", "Free" to "खाली",
+        "On your trip" to "आपकी यात्रा में", "on your stretch" to "आपके हिस्से में", "No change" to "कोई बदलाव नहीं",
+        "Free whole way" to "पूरे रास्ते खाली", "Partly free" to "आंशिक खाली", "On your journey" to "आपकी यात्रा में", "Booked or not in chart" to "बुक या चार्ट में नहीं", "No data" to "डेटा नहीं",
+        "Free stretches in this chart" to "इस चार्ट में खाली हिस्से", "Open the coach in All Seats to load the full coach chart with booked segments and quotas." to "बुक हिस्से और कोटा के साथ पूरा कोच चार्ट देखने के लिए 'सभी सीटें' में कोच खोलें।",
+        "Coach layout" to "कोच लेआउट", "Seat" to "सीट", "The TTE allots vacant berths. Show this to the TTE and ask before sitting." to "खाली बर्थ TTE देता है। बैठने से पहले TTE को दिखाएँ और पूछें।",
+        "My routes" to "मेरे रास्ते", "Tap \"Save as my route\" on a journey path to keep it here." to "किसी रास्ते पर 'मेरे रास्ते में सहेजें' दबाएँ, वह यहाँ दिखेगा।",
     )
 }

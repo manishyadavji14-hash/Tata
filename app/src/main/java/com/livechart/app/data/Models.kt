@@ -50,4 +50,16 @@ data class VacantRow(
     val to: String,
 )
 
+/** One booking segment of a berth from the full coach chart. */
+data class BerthSegment(val from: String, val to: String, val quota: String, val occupied: Boolean)
+
+/** A berth from IRCTC's coachComposition (every berth, booked or not). */
+data class CoachBerth(
+    val berthNo: Int,
+    val code: String,
+    val cabin: String?,
+    val enabled: Boolean,
+    val segments: List<BerthSegment>,
+)
+
 class IrctcException(message: String) : Exception(message)

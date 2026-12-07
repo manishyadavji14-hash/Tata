@@ -34,6 +34,17 @@ data class SavedTrip(
     val savedAt: Long,
 )
 
+/** A seat plan the user saved ("Save as my route"). */
+data class SavedRoute(
+    val trainNo: String,
+    val trainName: String,
+    val date: String,
+    val from: String,
+    val to: String,
+    val legs: String,
+    val savedAt: Long,
+)
+
 data class StationAlarm(
     val trainNo: String,
     val trainName: String,
@@ -98,6 +109,18 @@ class LocalStore(context: Context) {
     })
 
     fun removeTrip(pnr: String) = save("trips", list("trips").filter { it.s("pnr") != pnr })
+
+    // ---- saved routes
+    fun routes(): List<SavedRoute> = list("routes").map {
+        SavedRoute(it.s("trainNo"), it.s("trainName"), it.s("date"), it.s("from"), it.s("to"), it.s("legs"), it.optLong("savedAt"))
+    }
+
+    fun saveRoute(r: SavedRoute) = save("routes", (listOf(r) + routes().filterNot { it.trainNo == r.trainNo && it.date == r.date && it.legs == r.legs }).take(30).map {
+        JSONObject().put("trainNo", it.trainNo).put("trainName", it.trainName).put("date", it.date).put("from", it.from)
+            .put("to", it.to).put("legs", it.legs).put("savedAt", it.savedAt)
+    })
+
+    fun removeRoute(savedAt: Long) = save("routes", list("routes").filter { it.optLong("savedAt") != savedAt })
 
     // ---- station alarms
     fun alarms(): List<StationAlarm> = list("alarms").map {

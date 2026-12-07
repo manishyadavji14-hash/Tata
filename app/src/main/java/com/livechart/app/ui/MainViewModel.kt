@@ -45,6 +45,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var searches by mutableStateOf(store.searches())
         private set
+    var routes by mutableStateOf(store.routes())
+        private set
+
+    fun removeRoute(savedAt: Long) {
+        store.removeRoute(savedAt)
+        routes = store.routes()
+    }
 
     /** PNR to open in the PNR tab (from Trips). */
     var pendingPnr by mutableStateOf<String?>(null)
@@ -90,6 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         trips = store.trips()
         alarms = store.alarms()
         searches = store.searches()
+        routes = store.routes()
     }
 
     fun addSearch(s: RecentSearch) {

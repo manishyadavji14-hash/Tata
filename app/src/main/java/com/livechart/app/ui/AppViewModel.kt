@@ -87,6 +87,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var autoRefresh by mutableStateOf(false)
         private set
+
+    /** Full coach charts loaded on demand, keyed "cls|coach". */
+    var coachCharts by mutableStateOf<Map<String, List<com.livechart.app.data.CoachBerth>>>(emptyMap())
+        private set
+    var coachLoading by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var coachErrors by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    fun loadCoach(cls: String, coach: String) {
+        val r = result ?: return
+        val key = "$cls|$coach"
+        if (key in coachCharts || key in coachLoading) return
+        coachLoading = coachLoading + key
+        viewModelScope.launch {
+            try {
+                val list = client.coachLayout(trainNo, r.code(r.boardIdx), r.composition, coach, cls)
+                coachCharts = coachCharts + (key to list)
+                coachErrors = coachErrors - key
+            } catch (e: Exception) {
+                coachErrors = coachErrors + (key to (e.message ?: "Could not load coach"))
+            } finally {
+                coachLoading = coachLoading - key
+            }
+        }
+    }
+
+    fun saveRoute(r: ChartResult, path: com.livechart.app.domain.JourneyPath) {
+        val legs = path.legs.joinToString(" → ") { "${it.seat.coach}/${it.seat.berthNo} ${r.code(it.boardIdx)}-${r.code(it.leaveIdx)}" }
+        store.saveRoute(
+            com.livechart.app.data.SavedRoute(
+                trainNo = trainNo, trainName = r.composition.trainName.ifBlank { r.schedule.trainName },
+                date = date.toString(), from = r.code(r.boardIdx), to = r.code(r.destIdx), legs = legs, savedAt = System.currentTimeMillis(),
+            )
+        )
+        onJourneysChanged()
+    }
     private var autoJob: Job? = null
     private var scheduleJob: Job? = null
 
@@ -248,6 +285,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetch(s: Schedule, bi: Int, di: Int) {
         if (loading) return
         loading = true
+        coachCharts = emptyMap()
+        coachErrors = emptyMap()
         error = null
         try {
             val boardCode = s.stations[bi].code
