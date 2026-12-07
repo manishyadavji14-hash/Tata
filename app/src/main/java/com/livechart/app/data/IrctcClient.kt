@@ -1,0 +1,208 @@
+package com.livechart.app.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Client for the public IRCTC "Reservation Charts" endpoints
+ * (the same ones used by https://www.irctc.co.in/online-charts/).
+ */
+class IrctcClient(context: Context) {
+
+    companion object {
+        const val BASE = "https://www.irctc.co.in"
+        private const val UA =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private val JSON_TYPE = "application/json".toMediaType()
+    }
+
+    private val appContext = context.applicationContext
+    private val bridge = WebBridge(appContext)
+
+    @Volatile
+    private var useBridge = false
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
+        .build()
+
+    private fun isBlocked(r: HttpResult) =
+        r.status == 403 || r.status < 0 || r.body.contains("Access Denied", ignoreCase = true)
+
+    private suspend fun send(method: String, path: String, extraHeaders: Map<String, String>, body: String?): String {
+        val url = BASE + path
+        val headers = buildMap {
+            put("Accept", "application/json, text/plain, */*")
+            if (body != null) put("Content-Type", "application/json")
+            putAll(extraHeaders)
+        }
+        var result: HttpResult? = null
+        if (!useBridge) {
+            result = try {
+                direct(method, url, headers, body)
+            } catch (e: IOException) {
+                null
+            }
+            if (result == null || isBlocked(result)) useBridge = true
+        }
+        if (useBridge) {
+            result = try {
+                bridge.fetch(method, url, headers, body)
+            } catch (e: Exception) {
+                throw IrctcException("Could not reach IRCTC. Check your internet connection and try again.")
+            }
+        }
+        val r = result!!
+        if (isBlocked(r)) {
+            throw IrctcException(
+                "IRCTC refused the request (HTTP ${r.status}). IRCTC only allows Indian networks: " +
+                    "turn off any VPN and use Indian mobile data or Wi-Fi."
+            )
+        }
+        return r.body
+    }
+
+    private suspend fun direct(method: String, url: String, headers: Map<String, String>, body: String?): HttpResult =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url)
+                .header("User-Agent", UA)
+                .header("Origin", BASE)
+                .header("Referer", "$BASE/online-charts/")
+                .header("Accept-Language", "en-IN,en;q=0.9")
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            if (method == "POST") builder.post((body ?: "{}").toRequestBody(JSON_TYPE)) else builder.get()
+            http.newCall(builder.build()).execute().use { resp ->
+                HttpResult(resp.code, resp.body?.string().orEmpty())
+            }
+        }
+
+    private fun parseObject(text: String, what: String): JSONObject {
+        val obj = try {
+            JSONObject(text)
+        } catch (e: Exception) {
+            throw IrctcException("IRCTC sent an unexpected reply for $what. Try again in a minute.")
+        }
+        val err = obj.optString("error").takeIf { it.isNotBlank() && it != "null" }
+            ?: obj.optString("errorMessage").takeIf { it.isNotBlank() && it != "null" }
+        if (err != null) throw IrctcException(err)
+        return obj
+    }
+
+    // ---------------------------------------------------------------- train list
+
+    private val trainListFile = File(appContext.filesDir, "train_list.txt")
+
+    suspend fun trainList(): List<TrainListItem> {
+        val cached = withContext(Dispatchers.IO) {
+            if (trainListFile.exists() && System.currentTimeMillis() - trainListFile.lastModified() < 7L * 24 * 3600 * 1000) {
+                trainListFile.readText()
+            } else null
+        }
+        val text = cached ?: send("GET", "/eticketing/trainList", emptyMap(), null).also { body ->
+            withContext(Dispatchers.IO) { runCatching { trainListFile.writeText(body) } }
+        }
+        val out = LinkedHashMap<String, TrainListItem>()
+        Regex("""(\d{4,5})\s*-\s*([^",\]\n\r]+)""").findAll(text).forEach { m ->
+            val no = m.groupValues[1]
+            if (no !in out) out[no] = TrainListItem(no, m.groupValues[2].trim())
+        }
+        return out.values.toList()
+    }
+
+    // ---------------------------------------------------------------- schedule
+
+    suspend fun schedule(trainNo: String): Schedule {
+        val text = send(
+            "GET",
+            "/eticketing/protected/mapps1/trnscheduleenquiry/$trainNo",
+            mapOf("greq" to System.currentTimeMillis().toString(), "bmirak" to "webbm"),
+            null,
+        )
+        val obj = parseObject(text, "train route")
+        val arr = obj.optJSONArray("stationList") ?: JSONArray()
+        val stations = (0 until arr.length()).mapNotNull { i ->
+            val s = arr.getJSONObject(i)
+            val code = s.optString("stationCode").trim()
+            if (code.isEmpty()) null else Station(
+                code = code,
+                name = s.optString("stationName", code).trim(),
+                arrival = s.optString("arrivalTime").trim(),
+                departure = s.optString("departureTime").trim(),
+                day = s.optString("dayCount").trim().toIntOrNull() ?: 1,
+                distanceKm = s.optString("distance").trim(),
+            )
+        }
+        if (stations.size < 2) throw IrctcException("No route found for train $trainNo.")
+        return Schedule(trainNo, obj.optString("trainName").trim(), stations)
+    }
+
+    // ---------------------------------------------------------------- chart
+
+    suspend fun composition(trainNo: String, jDate: String, boarding: String): Composition {
+        val body = JSONObject().put("trainNo", trainNo).put("jDate", jDate).put("boardingStation", boarding).toString()
+        val obj = parseObject(send("POST", "/online-charts/api/trainComposition", emptyMap(), body), "train composition")
+        val cdd = obj.optJSONArray("cdd") ?: JSONArray()
+        val coaches = (0 until cdd.length()).map { i ->
+            val c = cdd.getJSONObject(i)
+            Coach(
+                name = c.optString("coachName").trim(),
+                cls = c.optString("classCode").trim(),
+                positionFromEngine = c.optInt("positionFromEngine", 0),
+            )
+        }.filter { it.name.isNotEmpty() && it.cls.isNotEmpty() }
+        if (coaches.isEmpty()) throw IrctcException("Chart not prepared yet for this train, date and boarding station.")
+        fun str(k: String) = obj.optString(k).trim().takeIf { it.isNotEmpty() && it != "null" }
+        return Composition(
+            trainNo = str("trainNo") ?: trainNo,
+            trainName = str("trainName") ?: "",
+            from = str("from") ?: boarding,
+            to = str("to") ?: "",
+            trainStartDate = str("trainStartDate")?.take(10) ?: jDate,
+            remote = str("remote") ?: boarding,
+            nextRemote = str("nextRemote"),
+            chartOneDate = str("chartOneDate"),
+            chartTwoDate = str("chartTwoDate"),
+            coaches = coaches,
+        )
+    }
+
+    suspend fun vacantBerths(trainNo: String, boarding: String, comp: Composition, cls: String, chartType: Int): List<VacantRow> {
+        val body = JSONObject()
+            .put("trainNo", trainNo)
+            .put("boardingStation", boarding)
+            .put("remoteStation", comp.remote)
+            .put("trainSourceStation", comp.from)
+            .put("jDate", comp.trainStartDate)
+            .put("cls", cls)
+            .put("chartType", chartType)
+            .toString()
+        val obj = parseObject(send("POST", "/online-charts/api/vacantBerth", emptyMap(), body), "vacant berths ($cls)")
+        val vbd = obj.optJSONArray("vbd") ?: JSONArray()
+        return (0 until vbd.length()).mapNotNull { i ->
+            val v = vbd.getJSONObject(i)
+            val coach = v.optString("coachName").trim()
+            val from = v.optString("from").trim()
+            val to = v.optString("to").trim()
+            if (coach.isEmpty() || from.isEmpty() || to.isEmpty()) null else VacantRow(
+                coach = coach,
+                cls = cls,
+                berthNo = v.optInt("berthNumber", v.optInt("berthNo", 0)),
+                berthCode = v.optString("berthCode").trim(),
+                cabin = v.optString("cabinCoupe").trim().takeIf { it.isNotEmpty() && it != "null" },
+                from = from,
+                to = to,
+            )
+        }
+    }
+}
