@@ -33,6 +33,8 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
             is Route.Settings -> SettingsScreen(nav)
             is Route.Speedometer -> SpeedometerScreen(nav)
             is Route.Legal -> LegalScreen(nav, top.kind)
+            is Route.Alarms -> AlarmsScreen(nav, chart)
+            is Route.Map -> MapScreen(nav, chart, top)
             null -> Tabs(nav, chart)
         }
     }

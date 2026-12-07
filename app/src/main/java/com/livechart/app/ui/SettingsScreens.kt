@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -112,6 +113,8 @@ fun SettingsScreen(nav: MainViewModel) {
                     }
                     HorizontalDivider()
                     SwitchRow(Icons.Default.Route, t("Journey reminders"), t("Notify about an hour before departure"), nav.reminders) { nav.changeReminders(it) }
+                    HorizontalDivider()
+                    SettingRow(Icons.Default.Notifications, t("Alarms & alerts"), t("Station alarms, chart alerts, alarm test")) { nav.open(Route.Alarms) }
                 }
             }
             Section(t("LEGAL"))
@@ -181,7 +184,9 @@ fun LegalScreen(nav: MainViewModel, kind: String) {
 fun SpeedometerScreen(nav: MainViewModel) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(hasLocation(ctx)) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val locate = rememberLocationEnabler()
+    // Ask for permission and to switch GPS on, like Google Maps does.
+    LaunchedEffect(Unit) { locate.request { granted = it } }
     var speed by remember { mutableFloatStateOf(0f) }
     var max by remember { mutableFloatStateOf(0f) }
     var distance by remember { mutableFloatStateOf(0f) }
@@ -213,7 +218,7 @@ fun SpeedometerScreen(nav: MainViewModel) {
         Column(Modifier.padding(pad).fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!granted) {
                 Text(t("The speedometer uses your phone's GPS. Location stays on the phone."))
-                Button(onClick = { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }) { Text(t("Allow location")) }
+                Button(onClick = { locate.request { granted = it } }) { Text(t("Turn on location")) }
             } else {
                 Spacer(Modifier.height(24.dp))
                 Box(contentAlignment = Alignment.Center) {

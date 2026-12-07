@@ -37,6 +37,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Notifier.createChannels(this)
+        com.livechart.app.work.AlarmService.channels(this)
+        Thread { com.livechart.app.data.StationDb.init(applicationContext) }.start()
+        com.livechart.app.work.AlarmService.sync(this)
         BackgroundWorker.schedule(this)
         if (Build.VERSION.SDK_INT >= 33 && nav.notifications && !Notifier.canNotify(this)) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -81,6 +84,7 @@ class MainActivity : ComponentActivity() {
                 nav.goTab(Tab.Seats)
             }
             "live" -> nav.open(Route.Live(train, intent.getStringExtra("date")))
+            "alarms" -> nav.open(Route.Alarms)
         }
         intent.removeExtra("open")
     }

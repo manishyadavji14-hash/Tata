@@ -48,12 +48,22 @@ data class SavedRoute(
 data class StationAlarm(
     val trainNo: String,
     val trainName: String,
+    /** NTES start date dd-MMM-yyyy. */
     val startDate: String,
     val station: String,
     val stationName: String,
     val minutesBefore: Int,
     val fired: Boolean = false,
-)
+    /** "time": uses NTES expected arrival. "gps": uses the phone's distance to the station. */
+    val mode: String = "time",
+    val kmBefore: Int = 5,
+    val enabled: Boolean = true,
+    val id: Long = System.currentTimeMillis(),
+    /** Last computed expected arrival (epoch ms), shown in the list. */
+    val etaMs: Long = 0L,
+) {
+    val active: Boolean get() = enabled && !fired
+}
 
 data class RecentSearch(val kind: String, val title: String, val subtitle: String, val a: String, val b: String)
 
@@ -124,13 +134,25 @@ class LocalStore(context: Context) {
 
     // ---- station alarms
     fun alarms(): List<StationAlarm> = list("alarms").map {
-        StationAlarm(it.s("trainNo"), it.s("trainName"), it.s("startDate"), it.s("station"), it.s("stationName"), it.optInt("minutesBefore", 30), it.optBoolean("fired"))
+        StationAlarm(
+            it.s("trainNo"), it.s("trainName"), it.s("startDate"), it.s("station"), it.s("stationName"),
+            it.optInt("minutesBefore", 30), it.optBoolean("fired"),
+            it.s("mode").ifEmpty { "time" }, it.optInt("kmBefore", 5), it.optBoolean("enabled", true),
+            it.optLong("id").takeIf { v -> v > 0 } ?: (it.s("trainNo") + it.s("station")).hashCode().toLong(), it.optLong("etaMs"),
+        )
     }
 
     fun saveAlarms(items: List<StationAlarm>) = save("alarms", items.map {
         JSONObject().put("trainNo", it.trainNo).put("trainName", it.trainName).put("startDate", it.startDate)
             .put("station", it.station).put("stationName", it.stationName).put("minutesBefore", it.minutesBefore).put("fired", it.fired)
+            .put("mode", it.mode).put("kmBefore", it.kmBefore).put("enabled", it.enabled).put("id", it.id).put("etaMs", it.etaMs)
     })
+
+    fun upsertAlarm(a: StationAlarm) = saveAlarms(listOf(a) + alarms().filter { it.id != a.id })
+
+    fun updateAlarm(id: Long, f: (StationAlarm) -> StationAlarm) = saveAlarms(alarms().map { if (it.id == id) f(it) else it })
+
+    fun deleteAlarm(id: Long) = saveAlarms(alarms().filter { it.id != id })
 
     // ---- generic search history
     fun searches(): List<RecentSearch> = list("searches").map { RecentSearch(it.s("kind"), it.s("title"), it.s("subtitle"), it.s("a"), it.s("b")) }

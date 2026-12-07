@@ -61,30 +61,8 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(updated)
         }
 
-        // 2) Station alarms
-        val alarms = store.alarms()
-        if (alarms.any { !it.fired }) {
-            val ntes = NtesClient()
-            val updated = alarms.map { a ->
-                if (a.fired) return@map a
-                val status = runCatching { ntes.liveStatus(a.trainNo, a.startDate) }.getOrNull() ?: return@map a
-                val stop = status.stops.firstOrNull { it.code == a.station } ?: return@map a
-                val start = TimeUtil.parseNtesDate(a.startDate) ?: LocalDate.now()
-                val eta = TimeUtil.parseNtesTime(stop.eta, start) ?: TimeUtil.parseNtesTime(stop.sta, start)
-                val mins = eta?.let { Duration.between(TimeUtil.nowIst(), it).toMinutes() }
-                val due = stop.arrived || (mins != null && mins <= a.minutesBefore)
-                if (due) {
-                    Notifier.show(
-                        applicationContext, ("alarm" + a.trainNo + a.station).hashCode(), Notifier.CHANNEL_ALARM,
-                        t("Wake up! Your station is near") + ": ${a.stationName}",
-                        "${a.trainNo} ${a.trainName}: " + (if (mins != null && mins > 0) "${t("expected in")} $mins ${t("min")}" else t("arriving now")),
-                        mapOf("open" to "live", "trainNo" to a.trainNo, "date" to a.startDate),
-                    )
-                    a.copy(fired = true)
-                } else a
-            }
-            store.saveAlarms(updated)
-        }
+        // 2) Station alarms run in AlarmService (works with the screen off); make sure it is running.
+        AlarmService.sync(applicationContext)
 
         // 3) Journey reminders: ~1 hour before departure from the boarding station.
         if (store.journeyReminders) {

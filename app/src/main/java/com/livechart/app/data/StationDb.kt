@@ -1,0 +1,61 @@
+package com.livechart.app.data
+
+import android.content.Context
+
+/**
+ * Offline station names and coordinates bundled in assets/stations.txt
+ * (from datameet/railways, CC0). Used for full names of passing stations,
+ * placing trains on the map and GPS station alarms.
+ */
+object StationDb {
+    data class Info(val code: String, val name: String, val lat: Double?, val lon: Double?)
+
+    @Volatile
+    private var map: Map<String, Info> = emptyMap()
+
+    fun init(ctx: Context) {
+        if (map.isNotEmpty()) return
+        synchronized(this) {
+            if (map.isNotEmpty()) return
+            map = runCatching { ctx.assets.open("stations.txt").bufferedReader().useLines { parse(it) } }.getOrDefault(emptyMap())
+        }
+    }
+
+    internal fun parse(lines: Sequence<String>): Map<String, Info> =
+        lines.filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { l ->
+            val p = l.split("|")
+            if (p.size < 4) null else Info(p[0], titleCase(p[1]), p[2].toDoubleOrNull(), p[3].toDoubleOrNull())
+        }.associateBy { it.code }
+
+    /** For tests: load from a file path. */
+    internal fun loadFile(path: String) { map = java.io.File(path).useLines { parse(it) } }
+
+    fun get(code: String): Info? = map[code.trim().uppercase()]
+
+    /** Full station name, or null when unknown. */
+    fun name(code: String): String? = get(code)?.name?.takeIf { it.isNotBlank() }
+
+    fun latLon(code: String): Pair<Double, Double>? = get(code)?.let { i -> if (i.lat != null && i.lon != null) i.lat to i.lon else null }
+
+    fun titleCase(s: String): String {
+        val t = s.trim().replace(Regex("\\s+"), " ")
+        if (t.any { it.isLowerCase() }) return t
+        return t.lowercase().split(" ").joinToString(" ") { w ->
+            when (w) {
+                "jn", "jn." -> "Jn"
+                "rd", "rd." -> "Rd"
+                else -> w.replaceFirstChar { it.uppercase() }
+            }
+        }
+    }
+
+    /** Great-circle distance in km. */
+    fun km(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(b.first - a.first)
+        val dLon = Math.toRadians(b.second - a.second)
+        val h = Math.sin(dLat / 2).let { it * it } +
+            Math.cos(Math.toRadians(a.first)) * Math.cos(Math.toRadians(b.first)) * Math.sin(dLon / 2).let { it * it }
+        return 2 * r * Math.asin(Math.sqrt(h))
+    }
+}

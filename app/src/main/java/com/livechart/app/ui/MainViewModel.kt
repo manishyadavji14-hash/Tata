@@ -21,6 +21,8 @@ sealed interface Route {
     data object Settings : Route
     data object Speedometer : Route
     data class Legal(val kind: String) : Route
+    data object Alarms : Route
+    data class Map(val focusTrain: String? = null, val station: String? = null) : Route
 }
 
 /** Navigation plus the small amount of state shared between screens. */
@@ -55,6 +57,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** PNR to open in the PNR tab (from Trips). */
     var pendingPnr by mutableStateOf<String?>(null)
+
+    /** Train/station to pre-fill when opening the Alarms screen from a live timeline. */
+    var alarmDraft by mutableStateOf<StationAlarm?>(null)
 
     fun open(r: Route) {
         stack.add(r)
@@ -131,12 +136,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAlarm(a: StationAlarm) {
-        store.saveAlarms(listOf(a) + store.alarms().filterNot { it.trainNo == a.trainNo && it.startDate == a.startDate })
+        // One alarm per train run and station; replacing keeps the list tidy.
+        val old = store.alarms().firstOrNull { it.trainNo == a.trainNo && it.startDate == a.startDate && it.station == a.station }
+        store.upsertAlarm(if (old != null) a.copy(id = old.id) else a)
         alarms = store.alarms()
+        com.livechart.app.work.AlarmService.sync(getApplication())
     }
 
     fun removeAlarm(a: StationAlarm) {
-        store.saveAlarms(store.alarms().filterNot { it.trainNo == a.trainNo && it.startDate == a.startDate && it.station == a.station })
+        store.deleteAlarm(a.id)
         alarms = store.alarms()
+        com.livechart.app.work.AlarmService.sync(getApplication())
+    }
+
+    fun toggleAlarm(a: StationAlarm) {
+        store.updateAlarm(a.id) { it.copy(enabled = !it.enabled || it.fired, fired = false) }
+        alarms = store.alarms()
+        com.livechart.app.work.AlarmService.sync(getApplication())
     }
 }

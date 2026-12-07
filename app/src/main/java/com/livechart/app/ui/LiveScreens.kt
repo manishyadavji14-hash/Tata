@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -66,6 +67,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
@@ -151,10 +153,14 @@ fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
                         Text(t("Train No. / Train Name"))
                     }
                 }
-                if (nav.alarms.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { nav.open(Route.Alarms) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Alarm, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(t("Alarms")) }
+                    OutlinedButton(onClick = { nav.open(Route.Map()) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Map, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(t("Train map")) }
+                }
+                if (nav.alarms.any { it.active }) {
                     Text(t("Station alarms"), style = MaterialTheme.typography.titleMedium)
-                    nav.alarms.forEach { a ->
-                        Card(onClick = { nav.open(Route.Live(a.trainNo, a.startDate)) }) {
+                    nav.alarms.filter { it.active }.forEach { a ->
+                        Card(onClick = { nav.open(Route.Alarms) }) {
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Alarm, null, tint = if (a.fired) MaterialTheme.colorScheme.outline else LateRed)
                                 Spacer(Modifier.size(10.dp))
@@ -262,9 +268,9 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     var showRaw by remember { mutableStateOf(false) }
     var coachAt by remember { mutableStateOf<LiveStop?>(null) }
     var stopAction by remember { mutableStateOf<LiveStop?>(null) }
-    var alarmPick by remember { mutableStateOf(false) }
     var speedOn by rememberSaveable { mutableStateOf(false) }
-    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { speedOn = it }
+    val locate = rememberLocationEnabler()
+    val alarmCodes = nav.alarms.filter { it.active && it.trainNo == route.trainNo }.map { it.station }.toSet()
     val hi = LocalHindi.current
     val name = if (hi && (s?.trainNameHi?.length ?: 0) > 2) s!!.trainNameHi else vm.trainName
 
@@ -325,10 +331,13 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     }
                     PillChip(t("Train speed"), Icons.Default.Speed, selected = speedOn) {
                         if (speedOn) speedOn = false
-                        else if (hasLocationPermission(ctx)) speedOn = true
-                        else locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        else locate.request { ok -> speedOn = ok }
                     }
-                    PillChip(t("Alarm"), Icons.Default.Alarm) { alarmPick = true }
+                    PillChip(t("Alarm"), Icons.Default.Alarm) {
+                        nav.alarmDraft = StationAlarm(route.trainNo, vm.trainName, vm.startDate, "", "", 15)
+                        nav.open(Route.Alarms)
+                    }
+                    PillChip(t("Map"), Icons.Default.Map) { nav.open(Route.Map(focusTrain = route.trainNo)) }
                     PillChip(t("Coach"), Icons.Default.ViewWeek) {
                         coachAt = s?.let { st -> st.stops.getOrNull(pos?.anchorIdx ?: 0)?.takeIf { it.coachPosition.isNotEmpty() } ?: st.stops.firstOrNull { it.coachPosition.isNotEmpty() } }
                     }
@@ -338,7 +347,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                 if (speedOn) TrainSpeedCard { speedOn = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                if (s != null && est != null) Timeline(s, est, vm.route, Modifier.weight(1f), onStop = { stopAction = it })
+                if (s != null && est != null) Timeline(s, est, vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v }, alarmCodes, Modifier.weight(1f), onStop = { stopAction = it })
                 if (s != null && est != null) SummaryPanel(s, est, vm.updatedAt, vm.loading) { vm.refresh() }
             }
         }
@@ -357,7 +366,11 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
             title = { Text("${stop.name} (${stop.code})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { stopAction = null; setAlarm(nav, vm, s, stop) }) { Icon(Icons.Default.Alarm, null); Spacer(Modifier.size(8.dp)); Text(t("Wake me before this station")) }
+                    TextButton(onClick = {
+                        stopAction = null
+                        nav.alarmDraft = StationAlarm(route.trainNo, vm.trainName, vm.startDate, stop.code, stop.name, 15)
+                        nav.open(Route.Alarms)
+                    }) { Icon(Icons.Default.Alarm, null); Spacer(Modifier.size(8.dp)); Text(t("Wake me before this station")) }
                     TextButton(onClick = { stopAction = null; nav.open(Route.Board(stop.code, stop.name, 8)) }) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Live station")) }
                     TextButton(onClick = { stopAction = null; openDirections(ctx, stop.name) }) { Icon(Icons.Default.Directions, null); Spacer(Modifier.size(8.dp)); Text(t("Get directions")) }
                     if (stop.coachPosition.isNotEmpty()) TextButton(onClick = { stopAction = null; coachAt = stop }) { Icon(Icons.Default.ViewWeek, null); Spacer(Modifier.size(8.dp)); Text(t("Coach position here")) }
@@ -366,21 +379,8 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
             confirmButton = { TextButton(onClick = { stopAction = null }) { Text(t("Close")) } },
         )
     }
-    if (alarmPick && s != null) {
-        AlertDialog(
-            onDismissRequest = { alarmPick = false },
-            title = { Text(t("Wake me before")) },
-            text = {
-                LazyColumn(Modifier.height(380.dp)) {
-                    items(s.stops.filterIndexed { i, _ -> pos == null || i > pos.anchorIdx }) { st ->
-                        Text("${st.code}  ${st.name}", Modifier.fillMaxWidth().clickable { alarmPick = false; setAlarm(nav, vm, s, st) }.padding(vertical = 10.dp))
-                        HorizontalDivider()
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { alarmPick = false }) { Text(t("Close")) } },
-        )
-    }
+
+
 }
 
 private fun shareStatus(no: String, name: String, s: LiveStatus?, p: TrainPosition?): String {
@@ -470,7 +470,7 @@ private sealed interface Row_ {
 }
 
 @Composable
-private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, route: Map<Int, Pair<String, String>>, modifier: Modifier, onStop: (LiveStop) -> Unit) {
+private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, route: Map<Int, Pair<String, String>>, alarmCodes: Set<String>, modifier: Modifier, onStop: (LiveStop) -> Unit) {
     val pos = est.position
     val expanded = remember { mutableStateOf(setOf<Int>()) }
     val rows = remember(s, route, expanded.value, pos) {
@@ -479,7 +479,11 @@ private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, ro
                 add(Row_.Halt(i))
                 val next = s.stops.getOrNull(i + 1)
                 if (next != null) {
-                    val between = route.filterKeys { it > st.wttSr && it < next.wttSr }.toSortedMap().map { (sr, v) -> Triple(sr, v.first, v.second) }
+                    val between = route.filterKeys { it > st.wttSr && it < next.wttSr }.toSortedMap().map { (sr, v) ->
+                        // NTES sends only codes for passing stations; use the offline station list for full names.
+                        val full = com.livechart.app.data.StationDb.name(v.first) ?: v.second.takeIf { it != v.first }
+                        Triple(sr, v.first, full ?: v.first)
+                    }
                     val count = if (between.isNotEmpty()) between.size else (next.wttSr - st.wttSr - 1).coerceAtLeast(0)
                     if (count > 0) add(Row_.Passing(i, between, count))
                 }
@@ -495,7 +499,7 @@ private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, ro
     LazyColumn(modifier, state = listState) {
         items(rows.size) { k ->
             when (val r = rows[k]) {
-                is Row_.Halt -> HaltRow(s, r.idx, pos, onStop)
+                is Row_.Halt -> HaltRow(s, r.idx, pos, s.stops[r.idx].code in alarmCodes, onStop)
                 is Row_.Passing -> PassingRow(s, r, pos, r.idx in expanded.value) {
                     expanded.value = if (r.idx in expanded.value) expanded.value - r.idx else expanded.value + r.idx
                 }
@@ -532,7 +536,7 @@ private fun TrainDot() {
 }
 
 @Composable
-private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveStop) -> Unit) {
+private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, hasAlarm: Boolean, onStop: (LiveStop) -> Unit) {
     val st = s.stops[i]
     val hi = LocalHindi.current
     val passed = LivePosition.isPassed(i, pos)
@@ -550,6 +554,9 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveSto
         Column(Modifier.width(70.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.End) { TimePair(st.sta, st.eta, st.delayArr, s.delayMin, !passed) }
         Rail(topPassed = passed, bottomPassed = bottomPassed, showTop = i > 0, showBottom = i < s.stops.lastIndex) {
             if (here) TrainDot()
+            else if (hasAlarm) Box(Modifier.size(26.dp).background(RailBlue, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.NotificationsActive, null, tint = Color.White, modifier = Modifier.size(15.dp))
+            }
             else Box(
                 Modifier.size(14.dp).background(if (passed) RailBlue else MaterialTheme.colorScheme.surface, CircleShape)
                     .border(2.dp, if (passed) RailBlue else RailGrey, CircleShape),
@@ -627,7 +634,7 @@ private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open
                         Rail(passedHere, passedHere && !trainHere, showTop = true, showBottom = true) {
                             if (trainHere) TrainDot() else Box(Modifier.size(8.dp).background(if (passedHere) RailBlue else RailGrey, CircleShape))
                         }
-                        Text(nm.toTitle(), Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (nm == code) "${t("Station")} $code" else nm.toTitle(), Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(Modifier.padding(top = 12.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
                             Text(code, style = MaterialTheme.typography.labelSmall)
                         }
@@ -642,7 +649,7 @@ private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open
 private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
     val pos = est.position ?: return
     val next = pos.nextIdx?.let { s.stops[it] }
-    val lastName = s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()
+    val lastName = (com.livechart.app.data.StationDb.name(s.lastStation) ?: s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }).toTitle()
     val reported = est.reportAt?.let { " ${t("at")} " + it.toLocalTime().toString().take(5) } ?: ""
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
         Spacer(Modifier.width(70.dp))

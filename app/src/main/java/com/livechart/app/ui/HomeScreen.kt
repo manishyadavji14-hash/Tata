@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.TripOrigin
@@ -149,6 +151,9 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 Service(Icons.Default.SwapVert, t("Trains between"), Color(0xFFEDE3FF), Modifier.weight(1f)) { pick = "from" }
                 Service(Icons.Default.LocationOn, t("Live station"), Color(0xFFFFF3CC), Modifier.weight(1f)) { pick = "station" }
                 Service(Icons.Default.Speed, t("Speedometer"), Color(0xFFFFE0E3), Modifier.weight(1f)) { nav.open(Route.Speedometer) }
+                Service(Icons.Default.Map, t("Train map"), Color(0xFFD7F2F7), Modifier.weight(1f)) { nav.open(Route.Map()) }
+                Service(Icons.Default.Alarm, t("Alarms"), Color(0xFFFFE8CC), Modifier.weight(1f)) { nav.open(Route.Alarms) }
+                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
             }
 

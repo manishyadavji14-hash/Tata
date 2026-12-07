@@ -1,0 +1,274 @@
+package com.livechart.app.work
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.livechart.app.MainActivity
+import com.livechart.app.R
+import com.livechart.app.data.LivePosition
+import com.livechart.app.data.LocalStore
+import com.livechart.app.data.NtesClient
+import com.livechart.app.data.StationAlarm
+import com.livechart.app.data.StationDb
+import com.livechart.app.data.TimeUtil
+import com.livechart.app.ui.Lang
+import com.livechart.app.ui.hasLocationPermission
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.ZoneId
+
+/**
+ * Keeps station alarms working while the phone is locked.
+ *  - Time alarms: checks NTES every 2 minutes and rings when the expected arrival
+ *    is within the chosen minutes.
+ *  - GPS alarms: listens to the phone's location and rings when the station is
+ *    within the chosen km (also falls back to the NTES time check).
+ * Ringing plays the alarm sound and vibrates until Stop or Snooze is pressed.
+ */
+class AlarmService : Service() {
+
+    companion object {
+        const val CH_RUN = "alarm_run"
+        const val CH_RING = "alarm_ring"
+        private const val ID_RUN = 4100
+        private const val ID_RING = 4101
+        const val ACTION_STOP_RING = "stop_ring"
+        const val ACTION_SNOOZE = "snooze"
+        const val ACTION_TEST = "test"
+        const val EXTRA_ID = "alarm_id"
+
+        fun sync(ctx: Context) {
+            val any = LocalStore(ctx).alarms().any { it.active }
+            val i = Intent(ctx, AlarmService::class.java)
+            if (any) runCatching { androidx.core.content.ContextCompat.startForegroundService(ctx, i) }
+            else ctx.stopService(i)
+        }
+
+        fun test(ctx: Context) {
+            val i = Intent(ctx, AlarmService::class.java).setAction(ACTION_TEST)
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(ctx, i) }
+        }
+
+        fun channels(ctx: Context) {
+            if (Build.VERSION.SDK_INT < 26) return
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH_RUN, "Station alarm running", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CH_RING, "Station alarm ringing", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null) // sound is played by the service so it loops until stopped
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            })
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var loop: Job? = null
+    private var player: MediaPlayer? = null
+    private var lastLocation: Location? = null
+    private var listener: LocationListener? = null
+    private val ntes = NtesClient()
+    private var lastNtesCheck = HashMap<Long, Long>()
+    private var ringingId: Long? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        StationDb.init(this)
+        channels(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startInForeground(runningText())
+        when (intent?.action) {
+            ACTION_STOP_RING -> stopRinging(snoozeMin = 0)
+            ACTION_SNOOZE -> stopRinging(snoozeMin = 5)
+            ACTION_TEST -> ring(null, Lang.t(hi(), "Test alarm"), Lang.t(hi(), "This is how your station alarm will sound."))
+        }
+        if (loop == null) loop = scope.launch { run() }
+        startGpsIfNeeded()
+        return START_STICKY
+    }
+
+    private fun hi() = LocalStore(this).language == "hi"
+
+    private fun startInForeground(text: String) {
+        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java).putExtra("open", "alarms").putExtra("trainNo", "-"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(this, CH_RUN)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(Lang.t(hi(), "Station alarm is on"))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOngoing(true)
+            .setContentIntent(open)
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= 29) {
+            if (hasLocationPermission(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else 0
+        runCatching { ServiceCompat.startForeground(this, ID_RUN, n, type) }
+            .onFailure { runCatching { ServiceCompat.startForeground(this, ID_RUN, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0) } }
+    }
+
+    private fun runningText(): String {
+        val a = LocalStore(this).alarms().filter { it.active }
+        if (a.isEmpty()) return Lang.t(hi(), "No active alarms")
+        return a.joinToString("\n") { al ->
+            val eta = if (al.etaMs > 0) " · ETA " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(al.etaMs)) else ""
+            val dist = lastLocation?.let { loc -> StationDb.latLon(al.station)?.let { s -> " · %.0f km".format(StationDb.km(loc.latitude to loc.longitude, s)) } } ?: ""
+            "${al.trainNo} → ${al.stationName}$eta$dist"
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startGpsIfNeeded() {
+        val needGps = LocalStore(this).alarms().any { it.active && it.mode == "gps" }
+        if (!needGps || listener != null || !hasLocationPermission(this)) return
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        val l = LocationListener { loc -> lastLocation = loc; checkGps() }
+        listener = l
+        runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15_000L, 50f, l) }
+        runCatching { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30_000L, 100f, l) }
+    }
+
+    private fun checkGps() {
+        val loc = lastLocation ?: return
+        LocalStore(this).alarms().filter { it.active && it.mode == "gps" }.forEach { a ->
+            val st = StationDb.latLon(a.station) ?: return@forEach
+            val km = StationDb.km(loc.latitude to loc.longitude, st)
+            if (km <= a.kmBefore) fire(a, "%.1f km %s".format(km, Lang.t(hi(), "to go")))
+        }
+    }
+
+    private suspend fun run() {
+        while (scope.isActive) {
+            val store = LocalStore(this)
+            val active = store.alarms().filter { it.active }
+            if (active.isEmpty() && ringingId == null) { stopSelf(); return }
+            for (a in active) {
+                val last = lastNtesCheck[a.id] ?: 0L
+                // Check NTES every 2 minutes, every minute when close.
+                val close = a.etaMs > 0 && a.etaMs - System.currentTimeMillis() < (a.minutesBefore + 20) * 60_000L
+                if (System.currentTimeMillis() - last < if (close) 60_000L else 120_000L) continue
+                lastNtesCheck[a.id] = System.currentTimeMillis()
+                val s = runCatching { ntes.liveStatus(a.trainNo, a.startDate) }.getOrNull() ?: continue
+                val stop = s.stops.firstOrNull { it.code.equals(a.station, true) } ?: continue
+                val (eta, _) = LivePosition.expectedArrival(s, stop)
+                val etaMs = eta?.atZone(TimeUtil.IST)?.toInstant()?.toEpochMilli() ?: 0L
+                store.updateAlarm(a.id) { it.copy(etaMs = etaMs) }
+                val mins = eta?.let { Duration.between(TimeUtil.nowIst(), it).toMinutes() }
+                val passed = LivePosition.estimate(s).position?.let { p -> s.stops.indexOf(stop) <= p.anchorIdx } ?: false
+                if (passed || (mins != null && mins <= a.minutesBefore)) {
+                    fire(a, if (mins != null && mins > 0) "${Lang.t(hi(), "expected in")} $mins ${Lang.t(hi(), "min")}" else Lang.t(hi(), "arriving now"))
+                }
+            }
+            startInForeground(runningText())
+            checkGps()
+            delay(30_000)
+        }
+    }
+
+    private fun fire(a: StationAlarm, detail: String) {
+        if (ringingId != null) return
+        LocalStore(this).updateAlarm(a.id) { it.copy(fired = true) }
+        ring(a.id, "${Lang.t(hi(), "Wake up! Your station is near")}: ${a.stationName}", "${a.trainNo} ${a.trainName} · $detail")
+    }
+
+    private fun ring(id: Long?, title: String, text: String) {
+        ringingId = id ?: -1L
+        val stop = PendingIntent.getService(this, 2, Intent(this, AlarmService::class.java).setAction(ACTION_STOP_RING), PendingIntent.FLAG_IMMUTABLE)
+        val snooze = PendingIntent.getService(this, 3, Intent(this, AlarmService::class.java).setAction(ACTION_SNOOZE), PendingIntent.FLAG_IMMUTABLE)
+        val full = PendingIntent.getActivity(
+            this, 4,
+            Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(this, CH_RING)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setFullScreenIntent(full, true)
+            .setContentIntent(full)
+            .setOngoing(true)
+            .addAction(0, Lang.t(hi(), "Stop"), stop)
+            .addAction(0, Lang.t(hi(), "Snooze 5 min"), snooze)
+            .build()
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID_RING, n) }
+        runCatching { startActivity(Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        playSound()
+    }
+
+    private fun playSound() {
+        if (player != null) return
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        player = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setDataSource(this@AlarmService, uri)
+                isLooping = true
+                prepare()
+                start()
+            }
+        }.getOrNull()
+        vibrator()?.let { v ->
+            val pattern = longArrayOf(0, 800, 600)
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, 0)) else @Suppress("DEPRECATION") v.vibrate(pattern, 0)
+        }
+    }
+
+    private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+        (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+    } else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)
+
+    private fun stopRinging(snoozeMin: Int) {
+        player?.runCatching { stop(); release() }
+        player = null
+        vibrator()?.cancel()
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(ID_RING)
+        sendBroadcast(Intent(AlarmRingActivity.ACTION_CLOSE).setPackage(packageName))
+        val id = ringingId
+        ringingId = null
+        if (snoozeMin > 0 && id != null && id > 0) {
+            // Re-arm by moving the threshold: ring again in about `snoozeMin` minutes.
+            scope.launch {
+                delay(snoozeMin * 60_000L)
+                LocalStore(this@AlarmService).alarms().firstOrNull { it.id == id }?.let { fire(it.copy(fired = false), Lang.t(hi(), "snoozed alarm")) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        player?.runCatching { stop(); release() }
+        vibrator()?.cancel()
+        listener?.let { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) }
+        scope.cancel()
+        super.onDestroy()
+    }
+}

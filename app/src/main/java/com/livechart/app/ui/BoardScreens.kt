@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -92,6 +93,7 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
 
     Scaffold(topBar = {
         BlueTopBar("${vm.stationName.ifEmpty { route.name }} (${route.code})", { nav.back() }) {
+            IconButton(onClick = { nav.open(Route.Map(station = route.code)) }) { Icon(Icons.Default.Map, t("Map")) }
             IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, t("Refresh")) }
             IconButton(onClick = {
                 shareText(ctx, "$liveLbl ${route.code}\n" + vm.visible().take(15).joinToString("\n") {

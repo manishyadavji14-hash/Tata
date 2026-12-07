@@ -54,7 +54,24 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         private set
     var tracking by mutableStateOf(false)
         private set
+    /** Names for passing stations missing from the offline list, looked up from NTES. */
+    var extraNames by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
     private var poll: Job? = null
+
+    private fun fillNames() {
+        val missing = route.values.map { it.first }.filter { com.livechart.app.data.StationDb.name(it) == null }.distinct().take(25)
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            val found = HashMap<String, String>()
+            for (code in missing) {
+                runCatching { Ntes.client.findStations(code) }.getOrNull()
+                    ?.firstOrNull { it.code.equals(code, true) }
+                    ?.let { found[code] = com.livechart.app.data.StationDb.titleCase(it.name) }
+            }
+            extraNames = found + ("" to "")
+        }
+    }
 
     fun open(no: String, date: String?) {
         if (no == trainNo && status != null && (date == null || date == startDate)) return
@@ -136,6 +153,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         if (!quiet) error = null
         try {
             if (route.isEmpty()) route = runCatching { Ntes.client.fullRoute(trainNo, startDate) }.getOrDefault(emptyMap())
+            if (route.isNotEmpty() && extraNames.isEmpty()) fillNames()
             val st = Ntes.client.liveStatus(trainNo, startDate)
             status = st
             if (trainName.isEmpty()) trainName = st.trainName
