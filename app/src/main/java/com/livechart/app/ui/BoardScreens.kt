@@ -81,7 +81,7 @@ private fun BlueTopBar(title: String, onBack: () -> Unit, actions: @Composable (
 @Composable
 fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
     val vm: BoardViewModel = viewModel(key = "board-${route.code}")
-    LaunchedEffect(route) { vm.open(route.code, route.name) }
+    LaunchedEffect(route) { vm.open(route.code, route.name, route.hours, route.toCode?.let { it to (route.toName ?: it) }) }
     val ctx = LocalContext.current
     var pickTo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }

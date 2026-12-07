@@ -213,7 +213,7 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
     }
 
     when (pick) {
-        "train" -> TrainSearchDialog(nav.searches, onPick = { tr ->
+        "train" -> TrainSearchDialog(nav.searches, chart.trainList, onPick = { tr ->
             pick = null
             nav.addSearch(RecentSearch("train", tr.name, if (tr.src.isNotEmpty()) "${tr.src} - ${tr.dst}" else "", tr.number, ""))
             nav.open(Route.Live(tr.number))
@@ -225,7 +225,7 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             when (which) {
                 "from" -> from = s.code to s.name
                 "to" -> to = s.code to s.name
-                else -> nav.open(Route.Board(s.code, s.name))
+                else -> nav.open(Route.Board(s.code, s.name, 8))
             }
         }, onDismiss = { pick = null })
     }

@@ -102,32 +102,52 @@ private fun SearchDialogFrame(
 }
 
 @Composable
-fun TrainSearchDialog(recent: List<RecentSearch>, onPick: (NtesTrain) -> Unit, onDismiss: () -> Unit) {
+fun TrainSearchDialog(
+    recent: List<RecentSearch>,
+    catalog: List<com.livechart.app.data.TrainListItem>,
+    onPick: (NtesTrain) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<NtesTrain>>(emptyList()) }
+    var remote by remember { mutableStateOf<List<NtesTrain>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(query) {
         val q = query.trim()
-        if (q.length < 3) {
-            results = emptyList(); error = null; return@LaunchedEffect
-        }
+        remote = emptyList()
+        if (q.length < 3) return@LaunchedEffect
         delay(400)
         loading = true
-        try {
-            results = Ntes.client.findTrains(q)
-            error = if (results.isEmpty()) "No trains found" else null
-        } catch (e: Exception) {
-            error = e.message
-        } finally {
-            loading = false
+        // NTES adds source/destination names; failures are fine because the local list already shows results.
+        remote = runCatching { Ntes.client.findTrains(q) }.getOrDefault(emptyList())
+        loading = false
+    }
+    val q = query.trim()
+    val local = remember(q, catalog) {
+        if (q.isEmpty()) emptyList() else {
+            val digits = q.all { it.isDigit() }
+            catalog.asSequence()
+                .filter { if (digits) it.number.startsWith(q) else it.name.contains(q, ignoreCase = true) }
+                .take(30)
+                .map { NtesTrain(it.number, it.name, "", "", "", "", "", "") }
+                .toList()
         }
     }
+    // NTES rows first (they have route names), then local rows not already listed.
+    val results = (remote + local.filter { l -> remote.none { it.number == l.number } }).take(40)
     SearchDialogFrame(t("Train No. / Train Name"), query, { query = it }, onDismiss, numeric = false) {
-        if (loading) Row(Modifier.padding(16.dp)) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
-        error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        if (loading) Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
         LazyColumn {
-            if (query.trim().length < 3) {
+            if (q.length == 5 && q.all { it.isDigit() } && results.none { it.number == q }) {
+                item {
+                    Row(Modifier.fillMaxWidth().clickable { onPick(NtesTrain(q, q, "", "", "", "", "", "")) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CodeBadge(q)
+                        Spacer(Modifier.size(10.dp))
+                        Text(t("Open this train number"), fontWeight = FontWeight.SemiBold)
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (q.isEmpty()) {
                 items(recent.filter { it.kind == "train" }) { r ->
                     Row(
                         Modifier.fillMaxWidth().clickable { onPick(NtesTrain(r.a, r.title, "", "", "", "", "", "")) }.padding(12.dp),
@@ -137,7 +157,10 @@ fun TrainSearchDialog(recent: List<RecentSearch>, onPick: (NtesTrain) -> Unit, o
                         Spacer(Modifier.size(10.dp))
                         CodeBadge(r.a)
                         Spacer(Modifier.size(10.dp))
-                        Text(r.title)
+                        Column {
+                            Text(r.title)
+                            if (r.subtitle.isNotEmpty()) Text(r.subtitle, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     HorizontalDivider()
                 }
@@ -152,6 +175,9 @@ fun TrainSearchDialog(recent: List<RecentSearch>, onPick: (NtesTrain) -> Unit, o
                     if (tr.srcName.isNotEmpty()) Text("${tr.srcName} - ${tr.dstName}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 }
                 HorizontalDivider()
+            }
+            if (q.length >= 3 && !loading && results.isEmpty()) {
+                item { Text(t("No trains found"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }

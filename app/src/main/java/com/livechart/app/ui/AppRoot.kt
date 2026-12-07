@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 @Composable
 fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
     SideEffect { chart.onJourneysChanged = { nav.reload() } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { chart.ensureTrainList() }
     CompositionLocalProvider(LocalHindi provides nav.hindi) {
         BackHandler(enabled = nav.stack.isNotEmpty() || nav.tab != Tab.Home) { nav.back() }
         when (val top = nav.stack.lastOrNull()) {
@@ -60,7 +61,7 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (nav.tab) {
                 Tab.Home -> HomeScreen(nav, chart)
-                Tab.Live -> LiveTab(nav)
+                Tab.Live -> LiveTab(nav, chart)
                 Tab.Seats -> {
                     val r = chart.result
                     if (r == null) SearchScreen(chart) else ResultScreen(chart, r)

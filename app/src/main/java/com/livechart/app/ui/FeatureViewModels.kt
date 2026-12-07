@@ -16,6 +16,7 @@ import com.livechart.app.data.PnrClient
 import com.livechart.app.data.PnrStatus
 import com.livechart.app.data.TimeUtil
 import com.livechart.app.data.TrainInstance
+import com.livechart.app.data.fullRoute
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -31,7 +32,7 @@ private fun msg(e: Exception) = (e as? IrctcException)?.message ?: "Something we
 
 // ------------------------------------------------------------------ live status
 
-class LiveViewModel : ViewModel() {
+class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
     var trainNo by mutableStateOf("")
         private set
     var trainName by mutableStateOf("")
@@ -42,11 +43,16 @@ class LiveViewModel : ViewModel() {
         private set
     var status by mutableStateOf<LiveStatus?>(null)
         private set
+    /** Every route station by timetable serial, used for "N passing stations". */
+    var route by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap())
+        private set
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
     var updatedAt by mutableStateOf(0L)
+        private set
+    var tracking by mutableStateOf(false)
         private set
     private var poll: Job? = null
 
@@ -56,6 +62,7 @@ class LiveViewModel : ViewModel() {
         status = null
         error = null
         instances = emptyList()
+        route = emptyMap()
         viewModelScope.launch {
             loading = true
             try {
@@ -78,11 +85,37 @@ class LiveViewModel : ViewModel() {
     fun selectDate(d: String) {
         startDate = d
         status = null
+        route = emptyMap()
         viewModelScope.launch { load() }
     }
 
     fun refresh() {
         viewModelScope.launch { load() }
+    }
+
+    fun toggleTracking() {
+        tracking = !tracking
+        if (tracking) status?.let { postTracking(it) } else com.livechart.app.work.Notifier.cancel(getApplication(), trackingId())
+    }
+
+    private fun trackingId() = ("track" + trainNo).hashCode()
+
+    private fun postTracking(s: LiveStatus) {
+        val ctx = getApplication<android.app.Application>()
+        val hi = com.livechart.app.data.LocalStore(ctx).language == "hi"
+        val p = com.livechart.app.data.LivePosition.locate(s)
+        val next = p?.nextIdx?.let { s.stops[it] }
+        val title = when {
+            s.reachedDestination -> Lang.t(hi, "Reached destination")
+            next != null && p.kmToNext != null -> "${p.kmToNext} km ${Lang.t(hi, "to")} ${next.name}"
+            next != null -> "${Lang.t(hi, "Next stop")}: ${next.name}"
+            else -> s.position
+        }
+        val delay = TimeUtil.delayText(s.delayMin.toIntOrNull())
+        com.livechart.app.work.Notifier.showOngoing(
+            ctx, trackingId(), "$trainNo $trainName · $title", listOf(delay, s.lastUpdate).filter { it.isNotBlank() }.joinToString(" · "),
+            mapOf("open" to "live", "trainNo" to trainNo, "date" to startDate),
+        )
     }
 
     private fun startPolling() {
@@ -100,10 +133,13 @@ class LiveViewModel : ViewModel() {
         loading = true
         if (!quiet) error = null
         try {
-            status = Ntes.client.liveStatus(trainNo, startDate)
-            if (trainName.isEmpty()) trainName = status?.trainName.orEmpty()
+            if (route.isEmpty()) route = runCatching { Ntes.client.fullRoute(trainNo, startDate) }.getOrDefault(emptyMap())
+            val st = Ntes.client.liveStatus(trainNo, startDate)
+            status = st
+            if (trainName.isEmpty()) trainName = st.trainName
             updatedAt = System.currentTimeMillis()
             error = null
+            if (tracking) postTracking(st)
         } catch (e: Exception) {
             if (!quiet || status == null) error = msg(e)
         } finally {
@@ -129,7 +165,7 @@ class BoardViewModel : ViewModel() {
         private set
     var toStation by mutableStateOf<Pair<String, String>?>(null)
         private set
-    var hours by mutableStateOf(4)
+    var hours by mutableStateOf(8)
         private set
     var filter by mutableStateOf(BoardFilter.All)
     var trains by mutableStateOf<List<BoardTrain>>(emptyList())
@@ -139,10 +175,12 @@ class BoardViewModel : ViewModel() {
     var error by mutableStateOf<String?>(null)
         private set
 
-    fun open(code: String, name: String) {
-        if (code == station && trains.isNotEmpty()) return
+    fun open(code: String, name: String, h: Int? = null, to: Pair<String, String>? = null) {
+        if (code == station && trains.isNotEmpty() && h == null && to == null) return
         station = code
         stationName = name
+        if (h != null) hours = h
+        if (to != null) toStation = to
         load()
     }
 

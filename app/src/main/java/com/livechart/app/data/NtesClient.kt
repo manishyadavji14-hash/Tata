@@ -113,6 +113,8 @@ data class TrainInstance(val startDate: String, val status: Int, val position: S
 
 data class LiveStop(
     val sr: Int,
+    /** Serial in the working timetable, which also counts stations the train passes without stopping. */
+    val wttSr: Int,
     val code: String,
     val name: String,
     val nameHi: String,
@@ -137,8 +139,14 @@ data class LiveStatus(
     val startDate: String,
     val position: String,
     val lastUpdate: String,
+    /** Working-timetable serial of the last reported station (may be a passing station). */
     val lastStationSr: Int,
     val lastStation: String,
+    val lastStationName: String,
+    /** "AR" = arrived, "DP" = departed. */
+    val lastEvent: String,
+    val nextStation: String,
+    val nextStationName: String,
     val delayMin: String,
     val totalKm: Int,
     val coveredKm: Int,
@@ -280,6 +288,7 @@ class NtesClient {
         val stops = o.arr("STNS").objects().mapIndexed { i, s ->
             LiveStop(
                 sr = s.s("Sr").toIntOrNull() ?: (i + 1),
+                wttSr = s.s("SrWTT").toIntOrNull() ?: s.s("Sr").toIntOrNull() ?: (i + 1),
                 code = s.s("SC"), name = s.s("SN"), nameHi = s.s("SHN"),
                 sta = s.s("STA"), std = s.s("STD"), eta = s.s("ETA"), etd = s.s("ETD"),
                 delayArr = s.s("DARR"), delayDep = s.s("DDEP"), platform = s.s("PF"),
@@ -295,11 +304,31 @@ class NtesClient {
             startDate = o.s("STD").ifEmpty { startDate },
             position = o.s("CPOS"), lastUpdate = o.s("LUPDFULL").ifEmpty { o.s("LASTUPD") },
             lastStationSr = o.s("LSTNSR").toIntOrNull() ?: 0, lastStation = o.s("LSTN"),
+            lastStationName = o.s("LSTNN"), lastEvent = o.s("LEVNT"),
+            nextStation = o.s("NSTN"), nextStationName = o.s("NSTNN"),
             delayMin = o.s("LDEL"), totalKm = o.s("TTLDIST").toIntOrNull() ?: 0,
             coveredKm = o.s("LDSRC").toIntOrNull() ?: 0, reachedDestination = o.flag("isArrDSTN"),
             stops = stops,
         )
     }
+}
+
+/**
+ * Every station on the route, including ones the train passes without stopping.
+ * NTES sends tokens like "12!MZP" or "12!MZP!MIRZAPUR"; returns serial -> (code, name).
+ */
+suspend fun NtesClient.fullRoute(trainNo: String, startDate: String): Map<Int, Pair<String, String>> {
+    val o = call("service=TrainRunningMob&subService=GetFullScheduleJson&trainNo=$trainNo&startDate=$startDate")
+    val arr = o.arr("stations")
+    val out = LinkedHashMap<Int, Pair<String, String>>()
+    for (i in 0 until arr.length()) {
+        val parts = arr.optString(i).split("!")
+        val sr = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: continue
+        val code = parts.getOrNull(1)?.trim().orEmpty()
+        if (code.isEmpty()) continue
+        out[sr] = code to (parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() } ?: code)
+    }
+    return out
 }
 
 // ------------------------------------------------------------------ JSON helpers

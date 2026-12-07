@@ -90,8 +90,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var autoJob: Job? = null
     private var scheduleJob: Job? = null
 
-    init {
+    fun ensureTrainList() {
+        if (trainList.isNotEmpty()) return
         viewModelScope.launch { runCatching { trainList = client.trainList() } }
+    }
+
+    init {
+        ensureTrainList()
         if (trainNo.length >= 4) loadSchedule(trainNo)
     }
 

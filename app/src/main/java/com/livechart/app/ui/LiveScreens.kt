@@ -1,14 +1,23 @@
 package com.livechart.app.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,17 +37,24 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AirlineSeatReclineNormal
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.ViewWeek
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -51,37 +66,52 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.livechart.app.data.LivePosition
 import com.livechart.app.data.LiveStatus
 import com.livechart.app.data.LiveStop
 import com.livechart.app.data.NtesClient
+import com.livechart.app.data.NtesStation
 import com.livechart.app.data.RecentSearch
 import com.livechart.app.data.StationAlarm
 import com.livechart.app.data.TimeUtil
+import com.livechart.app.data.TrainPosition
 import java.time.LocalDate
 
 val LateRed = Color(0xFFD32F2F)
+private val RailBlue = Color(0xFF2962FF)
+private val RailGrey = Color(0xFFBDBDBD)
 
 fun shareText(ctx: Context, text: String) {
     val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
@@ -93,61 +123,124 @@ fun openDirections(ctx: Context, stationName: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
 }
 
-// ------------------------------------------------------------------ Live tab
+// ------------------------------------------------------------------ Live tab (Train | Station)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LiveTab(nav: MainViewModel) {
-    var pick by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(t("Live train status"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Card(onClick = { pick = true }) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Search, null)
-                Spacer(Modifier.size(10.dp))
-                Text(t("Train No. / Train Name"))
-            }
+fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
+    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var pickTrain by remember { mutableStateOf(false) }
+    var pickStation by remember { mutableStateOf<String?>(null) } // "at" or "to"
+    var station by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    var toStation by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    var hours by rememberSaveable { mutableIntStateOf(8) }
+    val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
+
+    Column(Modifier.fillMaxSize()) {
+        PrimaryTabRow(selectedTabIndex = mode) {
+            Tab(selected = mode == 0, onClick = { mode = 0 }, text = { Text(t("Train")) }, icon = { Icon(Icons.Default.Train, null) })
+            Tab(selected = mode == 1, onClick = { mode = 1 }, text = { Text(t("Station")) }, icon = { Icon(Icons.Default.LocationOn, null) })
         }
-        if (nav.alarms.isNotEmpty()) {
-            Text(t("Station alarms"), style = MaterialTheme.typography.titleMedium)
-            nav.alarms.forEach { a ->
-                Card(onClick = { nav.open(Route.Live(a.trainNo, a.startDate)) }) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Alarm, null, tint = if (a.fired) MaterialTheme.colorScheme.outline else LateRed)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (mode == 0) {
+                Text(t("Live train status"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Card(onClick = { pickTrain = true }) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, null)
                         Spacer(Modifier.size(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("${a.trainNo} → ${a.stationName}", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (a.fired) t("Alarm done") else "${a.minutesBefore} ${t("min before arrival")} · ${a.startDate}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        IconButton(onClick = { nav.removeAlarm(a) }) { Icon(Icons.Default.Close, t("Remove")) }
+                        Text(t("Train No. / Train Name"))
                     }
                 }
-            }
-        }
-        val recent = nav.searches.filter { it.kind == "train" }
-        if (recent.isNotEmpty()) {
-            Text(t("Recent trains"), style = MaterialTheme.typography.titleMedium)
-            recent.forEach { r ->
-                Card(onClick = { nav.open(Route.Live(r.a)) }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CodeBadge(r.a)
+                if (nav.alarms.isNotEmpty()) {
+                    Text(t("Station alarms"), style = MaterialTheme.typography.titleMedium)
+                    nav.alarms.forEach { a ->
+                        Card(onClick = { nav.open(Route.Live(a.trainNo, a.startDate)) }) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Alarm, null, tint = if (a.fired) MaterialTheme.colorScheme.outline else LateRed)
+                                Spacer(Modifier.size(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("${a.trainNo} → ${a.stationName}", fontWeight = FontWeight.SemiBold)
+                                    Text(if (a.fired) t("Alarm done") else "${a.minutesBefore} ${t("min before arrival")} · ${a.startDate}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = { nav.removeAlarm(a) }) { Icon(Icons.Default.Close, t("Remove")) }
+                            }
+                        }
+                    }
+                }
+                val recent = nav.searches.filter { it.kind == "train" }
+                if (recent.isNotEmpty()) {
+                    Text(t("Recent trains"), style = MaterialTheme.typography.titleMedium)
+                    recent.forEach { r ->
+                        Card(onClick = { nav.open(Route.Live(r.a)) }) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CodeBadge(r.a)
+                                Spacer(Modifier.size(10.dp))
+                                Column {
+                                    Text(r.title, fontWeight = FontWeight.SemiBold)
+                                    if (r.subtitle.isNotEmpty()) Text(r.subtitle, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(t("Upcoming trains at a station"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Card(onClick = { pickStation = "at" }) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.size(10.dp))
-                        Column {
-                            Text(r.title, fontWeight = FontWeight.SemiBold)
-                            if (r.subtitle.isNotEmpty()) Text(r.subtitle, style = MaterialTheme.typography.bodySmall)
+                        if (station != null) { CodeBadge(station!!.first); Spacer(Modifier.size(10.dp)); Text(station!!.second) }
+                        else Text(t("Station name"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Card(onClick = { pickStation = "to" }) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Flag, null, tint = LateRed)
+                        Spacer(Modifier.size(10.dp))
+                        if (toStation != null) {
+                            CodeBadge(toStation!!.first); Spacer(Modifier.size(10.dp)); Text(toStation!!.second, Modifier.weight(1f))
+                            IconButton(onClick = { toStation = null }) { Icon(Icons.Default.Close, t("Clear")) }
+                        } else Text(t("To Station (Optional)"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text(t("Trains in the next"), style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(2, 4, 8).forEach { h -> FilterChip(selected = hours == h, onClick = { hours = h }, label = { Text("$h ${t("hours")}") }) }
+                }
+                Button(
+                    onClick = {
+                        val s = station ?: return@Button
+                        nav.open(Route.Board(s.first, s.second, hours, toStation?.first, toStation?.second))
+                    },
+                    enabled = station != null,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Text(t("Show trains")) }
+                if (recentStations.isNotEmpty()) {
+                    Text(t("Recent stations"), style = MaterialTheme.typography.titleMedium)
+                    recentStations.forEach { s ->
+                        Card(onClick = { nav.open(Route.Board(s.code, s.name, hours)) }) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CodeBadge(s.code, 64); Spacer(Modifier.size(10.dp)); Text(s.name, Modifier.weight(1f))
+                                Text("$hours ${t("hours")}", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
             }
         }
     }
-    if (pick) TrainSearchDialog(nav.searches, onPick = { tr ->
-        pick = false
+    if (pickTrain) TrainSearchDialog(nav.searches, chart.trainList, onPick = { tr ->
+        pickTrain = false
         nav.addSearch(RecentSearch("train", tr.name, if (tr.src.isNotEmpty()) "${tr.src} - ${tr.dst}" else "", tr.number, ""))
         nav.open(Route.Live(tr.number))
-    }, onDismiss = { pick = false })
+    }, onDismiss = { pickTrain = false })
+    pickStation?.let { which ->
+        StationSearchDialog(recentStations, onPick = { s ->
+            pickStation = null
+            nav.addSearch(RecentSearch("station", s.name, "", s.code, ""))
+            if (which == "at") station = s.code to s.name else toStation = s.code to s.name
+        }, onDismiss = { pickStation = null })
+    }
 }
 
 // ------------------------------------------------------------------ Live status screen
@@ -159,80 +252,100 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     LaunchedEffect(route) { vm.open(route.trainNo, route.startDate) }
     val ctx = LocalContext.current
     val s = vm.status
+    val pos = s?.let { LivePosition.locate(it) }
     var dateMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
-    var coachFor by remember { mutableStateOf<LiveStop?>(null) }
+    var coachAt by remember { mutableStateOf<LiveStop?>(null) }
     var stopAction by remember { mutableStateOf<LiveStop?>(null) }
     var alarmPick by remember { mutableStateOf(false) }
+    var speedOn by rememberSaveable { mutableStateOf(false) }
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { speedOn = it }
     val hi = LocalHindi.current
+    val name = if (hi && (s?.trainNameHi?.length ?: 0) > 2) s!!.trainNameHi else vm.trainName
 
     Scaffold(
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
                 navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
                 title = {
-                    val name = if (hi && (s?.trainNameHi?.length ?: 0) > 2) s!!.trainNameHi else vm.trainName
-                    Text("${route.trainNo} - $name", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    Column {
+                        Text(name.ifEmpty { route.trainNo }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(4.dp)) {
+                                Text(route.trainNo, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.labelMedium)
+                            }
+                            Spacer(Modifier.size(6.dp))
+                            Text(t("Live Running Status"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 },
                 actions = {
-                    IconButton(onClick = { vm.refresh() }) { Icon(Icons.Default.Refresh, t("Refresh")) }
+                    Box {
+                        Surface(onClick = { dateMenu = true }, shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.size(4.dp))
+                                Text(dateLabel(vm.startDate), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        DropdownMenu(expanded = dateMenu, onDismissRequest = { dateMenu = false }) {
+                            vm.instances.forEach { inst ->
+                                DropdownMenuItem(
+                                    text = { Column { Text(dateLabel(inst.startDate) + " · " + inst.startDate); Text(inst.position, style = MaterialTheme.typography.bodySmall, maxLines = 2) } },
+                                    onClick = { dateMenu = false; vm.selectDate(inst.startDate) },
+                                )
+                            }
+                            if (vm.instances.isEmpty()) listOf(0L, 1L, 2L).forEach { d ->
+                                val ds = NtesClient.date(LocalDate.now().minusDays(d))
+                                DropdownMenuItem(text = { Text(dateLabel(ds)) }, onClick = { dateMenu = false; vm.selectDate(ds) })
+                            }
+                        }
+                    }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(t("Find vacant seats")) }, onClick = {
-                            menu = false
-                            chart.prefill(route.trainNo, null, null, null, null, autoSearch = false)
-                            nav.goTab(Tab.Seats)
-                        })
+                        DropdownMenuItem(text = { Text(if (vm.tracking) t("Stop notification tracking") else t("Track in notification bar")) }, onClick = { menu = false; vm.toggleTracking() })
                         DropdownMenuItem(text = { Text(t("Show raw data")) }, onClick = { menu = false; showRaw = true })
                     }
                 },
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            // Action chips
-            Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box {
-                    ChipOnBlue(dateLabel(vm.startDate)) { dateMenu = true }
-                    DropdownMenu(expanded = dateMenu, onDismissRequest = { dateMenu = false }) {
-                        vm.instances.forEach { inst ->
-                            DropdownMenuItem(
-                                text = { Column { Text(dateLabel(inst.startDate)); Text(inst.position, style = MaterialTheme.typography.bodySmall, maxLines = 2) } },
-                                onClick = { dateMenu = false; vm.selectDate(inst.startDate) },
-                            )
-                        }
-                        if (vm.instances.isEmpty()) {
-                            listOf(0L, 1L, 2L).forEach { d ->
-                                val ds = NtesClient.date(LocalDate.now().minusDays(d))
-                                DropdownMenuItem(text = { Text(dateLabel(ds)) }, onClick = { dateMenu = false; vm.selectDate(ds) })
-                            }
-                        }
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillChip(t("Vacant seats"), Icons.Default.AirlineSeatReclineNormal) {
+                        chart.prefill(route.trainNo, null, null, null, null, autoSearch = false)
+                        nav.goTab(Tab.Seats)
                     }
+                    PillChip(t("Train speed"), Icons.Default.Speed, selected = speedOn) {
+                        if (speedOn) speedOn = false
+                        else if (hasLocationPermission(ctx)) speedOn = true
+                        else locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    }
+                    PillChip(t("Alarm"), Icons.Default.Alarm) { alarmPick = true }
+                    PillChip(t("Coach"), Icons.Default.ViewWeek) {
+                        coachAt = s?.let { st -> st.stops.getOrNull(pos?.anchorIdx ?: 0)?.takeIf { it.coachPosition.isNotEmpty() } ?: st.stops.firstOrNull { it.coachPosition.isNotEmpty() } }
+                    }
+                    PillChip(t("Share"), Icons.Default.Share) { shareText(ctx, shareStatus(route.trainNo, vm.trainName, s, pos)) }
+                    if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
-                ChipOnBlue(t("Alarm"), Icons.Default.Alarm) { alarmPick = true }
-                ChipOnBlue(t("Coach"), Icons.Default.ViewWeek) { coachFor = s?.stops?.firstOrNull { it.coachPosition.isNotEmpty() } }
-                ChipOnBlue(t("Share"), Icons.Default.Share) {
-                    shareText(ctx, "${route.trainNo} ${vm.trainName}\n${s?.position ?: ""}\n${s?.lastUpdate ?: ""}\n— Livechart")
-                }
+                if (speedOn) TrainSpeedCard { speedOn = false }
+                if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+                if (s != null) Timeline(s, pos, vm.route, vm.updatedAt, Modifier.weight(1f), onStop = { stopAction = it })
+                if (s != null) SummaryPanel(s, pos, vm.updatedAt, vm.loading) { vm.refresh() }
             }
-            if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            if (s != null) LiveTimeline(s, onStop = { stopAction = it })
         }
     }
 
     if (showRaw) RawDialog(vm.raw()) { showRaw = false }
-    coachFor?.let { CoachDialog(it) { coachFor = null } }
+    coachAt?.let { st ->
+        CoachLayoutDialog(
+            "${route.trainNo} - ${vm.trainName} · ${st.code}",
+            rakeFrom(st.coachPosition, st.coachClasses), 0, emptyMap(),
+        ) { coachAt = null }
+    }
     stopAction?.let { stop ->
         AlertDialog(
             onDismissRequest = { stopAction = null },
@@ -240,9 +353,9 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { stopAction = null; setAlarm(nav, vm, s, stop) }) { Icon(Icons.Default.Alarm, null); Spacer(Modifier.size(8.dp)); Text(t("Wake me before this station")) }
-                    TextButton(onClick = { stopAction = null; nav.open(Route.Board(stop.code, stop.name)) }) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Live station")) }
+                    TextButton(onClick = { stopAction = null; nav.open(Route.Board(stop.code, stop.name, 8)) }) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Live station")) }
                     TextButton(onClick = { stopAction = null; openDirections(ctx, stop.name) }) { Icon(Icons.Default.Directions, null); Spacer(Modifier.size(8.dp)); Text(t("Get directions")) }
-                    if (stop.coachPosition.isNotEmpty()) TextButton(onClick = { stopAction = null; coachFor = stop }) { Icon(Icons.Default.ViewWeek, null); Spacer(Modifier.size(8.dp)); Text(t("Coach position here")) }
+                    if (stop.coachPosition.isNotEmpty()) TextButton(onClick = { stopAction = null; coachAt = stop }) { Icon(Icons.Default.ViewWeek, null); Spacer(Modifier.size(8.dp)); Text(t("Coach position here")) }
                 }
             },
             confirmButton = { TextButton(onClick = { stopAction = null }) { Text(t("Close")) } },
@@ -254,17 +367,26 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
             title = { Text(t("Wake me before")) },
             text = {
                 LazyColumn(Modifier.height(380.dp)) {
-                    items(s.stops.filter { it.sr > s.lastStationSr }) { st ->
-                        Text(
-                            "${st.code}  ${st.name}",
-                            Modifier.fillMaxWidth().clickable { alarmPick = false; setAlarm(nav, vm, s, st) }.padding(vertical = 10.dp),
-                        )
+                    items(s.stops.filterIndexed { i, _ -> pos == null || i > pos.anchorIdx }) { st ->
+                        Text("${st.code}  ${st.name}", Modifier.fillMaxWidth().clickable { alarmPick = false; setAlarm(nav, vm, s, st) }.padding(vertical = 10.dp))
                         HorizontalDivider()
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { alarmPick = false }) { Text(t("Close")) } },
         )
+    }
+}
+
+private fun shareStatus(no: String, name: String, s: LiveStatus?, p: TrainPosition?): String {
+    if (s == null) return "$no $name"
+    val next = p?.nextIdx?.let { s.stops[it] }
+    return buildString {
+        append("$no $name\n")
+        append(s.position.ifEmpty { s.lastUpdate }).append('\n')
+        if (next != null) append("Next: ${next.name}" + (p.kmToNext?.let { " ($it km)" } ?: "") + " ETA ${TimeUtil.hhmmTo12h(next.eta)}\n")
+        TimeUtil.delayText(s.delayMin.toIntOrNull()).takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
+        append("— Livechart")
     }
 }
 
@@ -280,88 +402,255 @@ private fun dateLabel(ntesDate: String): String {
         today -> t("Today")
         today.minusDays(1) -> t("Yesterday")
         today.plusDays(1) -> t("Tomorrow")
-        else -> ntesDate
+        else -> d.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM", java.util.Locale.ENGLISH))
     }
 }
 
 @Composable
-private fun ChipOnBlue(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = Color.White) {
+private fun PillChip(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.size(6.dp))
+            val c = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+            Icon(icon, null, Modifier.size(18.dp), tint = c)
+            Spacer(Modifier.size(6.dp))
+            Text(text, color = c, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Train speed card
+
+@Composable
+private fun TrainSpeedCard(onClose: () -> Unit) {
+    val gps = rememberGpsSpeed(true)
+    Surface(color = Color(0xFF151A2B), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t("Train speed"), color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                    t("From your phone's GPS") + if (gps.accuracy > 0) " · ±${gps.accuracy.toInt()} m" else " · " + t("waiting for GPS…"),
+                    color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall,
+                )
+                Text("${t("Max Speed")} ${gps.max.toInt()} km/h", color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall)
             }
-            Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.size(width = 110.dp, height = 70.dp), contentAlignment = Alignment.BottomCenter) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 9.dp.toPx()
+                    val arc = Size(size.width - stroke, (size.width - stroke))
+                    val topLeft = Offset(stroke / 2, stroke / 2)
+                    drawArc(Color(0xFF3A3F55), 180f, 180f, false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(Color(0xFFFFC107), 180f, 180f * (gps.speed / 160f).coerceIn(0f, 1f), false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${gps.speed.toInt()}", color = Color(0xFFFFC107), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("km/h", color = Color(0xFFB0B4BE), fontSize = 10.sp)
+                }
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close"), tint = Color.White) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Timeline
+
+private sealed interface Row_ {
+    data class Halt(val idx: Int) : Row_
+    data class Passing(val idx: Int, val stations: List<Triple<Int, String, String>>, val count: Int) : Row_
+    data class Marker(val idx: Int) : Row_
+}
+
+@Composable
+private fun Timeline(s: LiveStatus, pos: TrainPosition?, route: Map<Int, Pair<String, String>>, updatedAt: Long, modifier: Modifier, onStop: (LiveStop) -> Unit) {
+    val expanded = remember { mutableStateOf(setOf<Int>()) }
+    val rows = remember(s, route, expanded.value) {
+        buildList {
+            s.stops.forEachIndexed { i, st ->
+                add(Row_.Halt(i))
+                val next = s.stops.getOrNull(i + 1)
+                if (next != null) {
+                    val between = route.filterKeys { it > st.wttSr && it < next.wttSr }.toSortedMap().map { (sr, v) -> Triple(sr, v.first, v.second) }
+                    val count = if (between.isNotEmpty()) between.size else (next.wttSr - st.wttSr - 1).coerceAtLeast(0)
+                    if (count > 0) add(Row_.Passing(i, between, count))
+                }
+                if (pos != null && !pos.atStation && pos.anchorIdx == i) add(Row_.Marker(i))
+            }
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(pos?.anchorIdx) {
+        val target = rows.indexOfFirst { it is Row_.Halt && it.idx == (pos?.anchorIdx ?: 0) }
+        if (target > 1) listState.scrollToItem(target - 1)
+    }
+    LazyColumn(modifier, state = listState) {
+        items(rows.size) { k ->
+            when (val r = rows[k]) {
+                is Row_.Halt -> HaltRow(s, r.idx, pos, onStop)
+                is Row_.Passing -> PassingRow(s, r, pos, r.idx in expanded.value) {
+                    expanded.value = if (r.idx in expanded.value) expanded.value - r.idx else expanded.value + r.idx
+                }
+                is Row_.Marker -> MarkerRow(s, pos!!, updatedAt)
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+/** Vertical rail: solid blue where the train has been, dashed grey ahead. */
+@Composable
+private fun Rail(topPassed: Boolean, bottomPassed: Boolean, showTop: Boolean, showBottom: Boolean, dot: @Composable () -> Unit) {
+    Box(Modifier.width(40.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+        Canvas(Modifier.fillMaxSize()) {
+            val x = size.width / 2
+            val w = 4.dp.toPx()
+            val mid = 22.dp.toPx()
+            val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+            if (showTop) drawLine(if (topPassed) RailBlue else RailGrey, Offset(x, 0f), Offset(x, mid), w, pathEffect = if (topPassed) null else dash)
+            if (showBottom) drawLine(if (bottomPassed) RailBlue else RailGrey, Offset(x, mid), Offset(x, size.height), w, pathEffect = if (bottomPassed) null else dash)
+        }
+        Box(Modifier.padding(top = 10.dp)) { dot() }
+    }
+}
+
+@Composable
+private fun TrainDot() {
+    Box(Modifier.size(28.dp).background(RailBlue.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(22.dp).background(RailBlue, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Train, null, tint = Color.White, modifier = Modifier.size(14.dp))
         }
     }
 }
 
 @Composable
-private fun LiveTimeline(s: LiveStatus, onStop: (LiveStop) -> Unit) {
+private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveStop) -> Unit) {
+    val st = s.stops[i]
     val hi = LocalHindi.current
-    val listState = rememberLazyListState()
-    val currentIdx = s.stops.indexOfFirst { it.sr == s.lastStationSr }.coerceAtLeast(0)
-    LaunchedEffect(s.lastStationSr) { if (currentIdx > 2) listState.scrollToItem(currentIdx) }
+    val passed = LivePosition.isPassed(i, pos)
+    val here = pos != null && pos.anchorIdx == i && pos.atStation
+    val isAnchor = pos != null && pos.anchorIdx == i
+    val bottomPassed = pos != null && !pos.notStarted && i < pos.anchorIdx
+    val delay = TimeUtil.delayMinutes(st.delayArr.ifEmpty { st.delayDep })
+        ?.takeIf { st.delayArr.isNotEmpty() } ?: TimeUtil.delayMinutes(st.delayDep)
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+            .background(if (isAnchor) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
+            .clickable { onStop(st) }.padding(start = 10.dp, end = 10.dp),
+    ) {
+        Column(Modifier.width(70.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.End) { TimePair(st.sta, st.eta, st.delayArr) }
+        Rail(topPassed = passed, bottomPassed = bottomPassed, showTop = i > 0, showBottom = i < s.stops.lastIndex) {
+            if (here) TrainDot()
+            else Box(
+                Modifier.size(14.dp).background(if (passed) RailBlue else MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(2.dp, if (passed) RailBlue else RailGrey, CircleShape),
+            )
+        }
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(
+                if (hi && st.nameHi.length > 1) st.nameHi else st.name.toTitle(),
+                fontWeight = FontWeight.SemiBold,
+                color = if (isAnchor) RailBlue else if (passed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "${st.distanceKm} km" + if (st.platform.isNotEmpty() && st.platform != "0") " · PF ${st.platform}" else "",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (here) Text(t(if (s.lastEvent.equals("AR", true)) "Train is here" else "At this station"), color = RailBlue, style = MaterialTheme.typography.labelMedium)
+        }
+        Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.End) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                    Text(st.code, style = MaterialTheme.typography.labelSmall)
+                }
+                if (delay != null && delay > 0) {
+                    Spacer(Modifier.size(4.dp))
+                    Surface(color = LateRed.copy(alpha = 0.12f), shape = RoundedCornerShape(4.dp)) {
+                        Text("+${delay}m", color = LateRed, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            TimePair(st.std, st.etd, st.delayDep)
+        }
+    }
+}
+
+@Composable
+private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open: Boolean, onToggle: () -> Unit) {
+    val passedSeg = pos != null && !pos.notStarted && r.idx < pos.anchorIdx
     Column {
-        Card(Modifier.fillMaxWidth().padding(10.dp)) {
-            Column(Modifier.padding(12.dp)) {
-                Text(s.position.ifEmpty { s.lastUpdate }, fontWeight = FontWeight.SemiBold)
-                if (s.lastUpdate.isNotEmpty() && s.lastUpdate != s.position) Text(s.lastUpdate, style = MaterialTheme.typography.bodySmall)
-                val late = s.delayMin.toIntOrNull()
-                if (late != null) Text(TimeUtil.delayText(late), color = if (late > 0) LateRed else VacantGreen, style = MaterialTheme.typography.bodySmall)
-                if (s.totalKm > 0) {
-                    Spacer(Modifier.height(6.dp))
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { (s.coveredKm.toFloat() / s.totalKm).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text("${s.coveredKm} / ${s.totalKm} km", style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
+            Spacer(Modifier.width(70.dp))
+            Rail(passedSeg, passedSeg, showTop = true, showBottom = true) {}
+            Surface(
+                onClick = onToggle,
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                modifier = Modifier.padding(vertical = 4.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.LocationOn, null, Modifier.size(14.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("${r.count} ${t("passing stations")}", style = MaterialTheme.typography.labelMedium)
+                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color(0xFF222222)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(t("Arrival"), color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(70.dp))
-            Text(t("Station"), color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f).padding(start = 30.dp))
-            Text(t("Departure"), color = Color.White, style = MaterialTheme.typography.labelMedium)
-        }
-        LazyColumn(state = listState) {
-            itemsIndexed(s.stops, key = { i, st -> "${st.sr}-$i" }) { i, st ->
-                val passed = st.sr < s.lastStationSr || (st.sr == s.lastStationSr && st.departed)
-                val current = st.sr == s.lastStationSr
-                val halt = st.sta != st.std || st.sta.equals("Source", true) || st.std.equals("Destination", true)
-                val bg = if (!halt) Color(0x22607D8B) else Color.Transparent
-                Row(Modifier.fillMaxWidth().background(bg).clickable { onStop(st) }.padding(horizontal = 12.dp)) {
-                    // Arrival times
-                    Column(Modifier.width(70.dp).padding(vertical = 10.dp)) {
-                        TimePair(st.sta, st.eta, st.delayArr)
-                    }
-                    // Line + dot
-                    Box(Modifier.width(30.dp).height(if (halt) 72.dp else 52.dp), contentAlignment = Alignment.TopCenter) {
-                        Box(Modifier.width(6.dp).fillMaxHeight().background(if (passed) Color(0xFF90CAF9) else Color(0xFFE0E0E0)))
-                        if (current) {
-                            Box(Modifier.padding(top = 6.dp).size(26.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Train, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            }
-                        } else {
-                            Box(Modifier.padding(top = 12.dp).size(12.dp).background(if (passed) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape))
+        AnimatedVisibility(open) {
+            Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))) {
+                if (r.stations.isEmpty()) {
+                    Text(t("Names of passing stations are not available for this train."), Modifier.padding(start = 120.dp, top = 8.dp, bottom = 8.dp, end = 10.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                r.stations.forEach { (sr, code, nm) ->
+                    val passedHere = pos != null && !pos.notStarted && (sr <= s.lastStationSr)
+                    val trainHere = code.equals(s.lastStation, true)
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
+                        Spacer(Modifier.width(70.dp))
+                        Rail(passedHere, passedHere && !trainHere, showTop = true, showBottom = true) {
+                            if (trainHere) TrainDot() else Box(Modifier.size(8.dp).background(if (passedHere) RailBlue else RailGrey, CircleShape))
+                        }
+                        Text(nm.toTitle(), Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.padding(top = 12.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                            Text(code, style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp, horizontal = 4.dp)) {
-                        Text(if (hi && st.nameHi.length > 1) st.nameHi else st.name, fontWeight = if (halt) FontWeight.SemiBold else FontWeight.Normal)
-                        Text(
-                            "${st.distanceKm} km" + if (st.platform.isNotEmpty() && st.platform != "0") "  ·  ${t("Platform")} ${st.platform}" else "",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.End) {
-                        TimePair(st.std, st.etd, st.delayDep)
-                    }
                 }
-                if (i < s.stops.lastIndex) HorizontalDivider(color = Color(0x11000000))
             }
         }
     }
+}
+
+@Composable
+private fun MarkerRow(s: LiveStatus, pos: TrainPosition, updatedAt: Long) {
+    val next = pos.nextIdx?.let { s.stops[it] }
+    val lastName = s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
+        Spacer(Modifier.width(70.dp))
+        Rail(topPassed = true, bottomPassed = false, showTop = true, showBottom = true) { TrainDot() }
+        Surface(color = Color(0xFF1F2433), shape = RoundedCornerShape(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text("${t("Departed from")} $lastName", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                if (next != null) {
+                    Text(
+                        (pos.kmToNext?.let { "$it km ${t("to")} " } ?: "${t("Next")}: ") + next.name.toTitle(),
+                        color = Color(0xFFDADDE3), style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(ago(updatedAt), color = Color(0xFF9EA3AE), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ago(ms: Long): String {
+    if (ms == 0L) return ""
+    val m = (System.currentTimeMillis() - ms) / 60000
+    return if (m < 1) t("just now") else "$m ${t("min ago")}"
 }
 
 @Composable
@@ -369,58 +658,112 @@ private fun TimePair(scheduled: String, expected: String, delay: String) {
     val sch = TimeUtil.hhmm(scheduled)
     val exp = TimeUtil.hhmm(expected)
     val late = (TimeUtil.delayMinutes(delay) ?: 0) > 0
-    Text(if (sch.contains(":")) TimeUtil.hhmmTo12h(sch) else t(sch.ifEmpty { "--" }), style = MaterialTheme.typography.bodySmall)
+    if (!sch.contains(":")) {
+        Text(t(sch.ifEmpty { "--" }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val differs = exp.contains(":") && exp != sch
     Text(
-        if (exp.contains(":")) TimeUtil.hhmmTo12h(exp) else "---",
-        style = MaterialTheme.typography.bodySmall,
-        color = if (late) LateRed else VacantGreen,
-        fontWeight = FontWeight.SemiBold,
+        TimeUtil.hhmmTo12h(sch), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textDecoration = if (differs) TextDecoration.LineThrough else null,
     )
+    if (exp.contains(":")) {
+        Text(TimeUtil.hhmmTo12h(exp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (late) LateRed else VacantGreen)
+    }
 }
 
-// ------------------------------------------------------------------ coach position
+private fun String.toTitle(): String =
+    if (any { it.isLowerCase() }) this else lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
-private fun coachColor(cls: String): Color = when {
-    cls.startsWith("ENG") || cls == "L" -> Color(0xFF455A64)
-    cls.contains("SLR") || cls.contains("LPR") || cls.contains("EOG") || cls.contains("PC") -> Color(0xFF795548)
-    cls.contains("GEN") || cls == "GS" || cls == "UR" || cls == "2S" -> Color(0xFFEF6C00)
-    cls == "SL" -> Color(0xFF1565C0)
-    cls == "3A" || cls == "3E" -> Color(0xFF6A1B9A)
-    cls == "2A" -> Color(0xFF2E7D32)
-    cls == "1A" || cls == "FC" -> Color(0xFFC62828)
-    cls == "CC" || cls == "EC" -> Color(0xFF00838F)
-    else -> Color(0xFF616161)
-}
+// ------------------------------------------------------------------ Bottom summary panel
 
 @Composable
-fun CoachDialog(stop: LiveStop, onDismiss: () -> Unit) {
-    val coaches = stop.coachPosition.split("-").filter { it.isNotBlank() }
-    val classes = stop.coachClasses.split("-")
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("${t("Coach position at")} ${stop.code}") },
-        text = {
-            Column {
-                Text(t("Engine is on the left. Scroll sideways."), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    coaches.forEachIndexed { i, c ->
-                        val cls = classes.getOrElse(i) { c }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(width = 52.dp, height = 40.dp).background(coachColor(cls), RoundedCornerShape(6.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(c, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
-                            Text("${i}", style = MaterialTheme.typography.labelSmall)
+private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, loading: Boolean, onRefresh: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val next = pos?.nextIdx?.let { s.stops[it] }
+    val dest = s.stops.last()
+    val delayMin = s.delayMin.toIntOrNull()
+    val headline = when {
+        s.reachedDestination -> t("Reached destination")
+        pos?.notStarted == true -> t("Yet to start from source")
+        pos?.atStation == true -> "${t("Arrived at")} ${s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()}"
+        else -> "${t("Departed from")} ${s.lastStationName.ifEmpty { s.lastStation }.toTitle()}" +
+            (pos?.kmToNext?.let { k -> next?.let { " · $k km ${t("to")} ${it.name.toTitle()}" } } ?: "")
+    }
+    Surface(shadowElevation = 12.dp, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 40.dp, height = 4.dp).background(RailGrey, RoundedCornerShape(2.dp)))
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(headline, fontWeight = FontWeight.SemiBold, color = if ((delayMin ?: 0) > 0) LateRed else MaterialTheme.colorScheme.onSurface, maxLines = 2)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (delayMin != null) {
+                            Surface(color = if (delayMin > 0) LateRed.copy(alpha = 0.12f) else VacantGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp)) {
+                                Text(
+                                    if (delayMin > 0) "● ${t("Late by")} $delayMin ${t("min")}" else "● " + t("On time"),
+                                    color = if (delayMin > 0) LateRed else VacantGreen, style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                            Spacer(Modifier.size(6.dp))
+                        }
+                        val pf = s.stops.getOrNull(pos?.anchorIdx ?: -1)?.platform
+                        if (!pf.isNullOrEmpty() && pf != "0") {
+                            Box(Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp)) { Text("PF $pf", style = MaterialTheme.typography.labelSmall) }
+                            Spacer(Modifier.size(6.dp))
+                        }
+                        Text("${t("Updated")} ${ago(updatedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                SmallFloatingActionButton(onClick = onRefresh) {
+                    if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Refresh, t("Refresh"))
+                }
+            }
+            AnimatedVisibility(open) {
+                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (s.position.isNotEmpty()) Text(s.position, style = MaterialTheme.typography.bodySmall)
+                    Row {
+                        Text(s.stops.first().name.toTitle(), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        Text(dest.name.toTitle(), style = MaterialTheme.typography.labelMedium)
+                    }
+                    val frac = if (s.totalKm > 0) (s.coveredKm.toFloat() / s.totalKm).coerceIn(0f, 1f) else 0f
+                    Box(Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.CenterStart) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val y = size.height / 2
+                            drawLine(RailGrey, Offset(0f, y), Offset(size.width, y), 4.dp.toPx(), cap = StrokeCap.Round)
+                            drawLine(VacantGreen, Offset(0f, y), Offset(size.width * frac, y), 4.dp.toPx(), cap = StrokeCap.Round)
+                            drawCircle(VacantGreen, 6.dp.toPx(), Offset(0f + 6.dp.toPx(), y))
+                            drawCircle(VacantGreen, 7.dp.toPx(), Offset((size.width * frac).coerceIn(7.dp.toPx(), size.width - 7.dp.toPx()), y))
+                            drawCircle(RailGrey, 6.dp.toPx(), Offset(size.width - 6.dp.toPx(), y))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(10.dp)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(t("Next Stop"), style = MaterialTheme.typography.labelMedium)
+                            Text(next?.name?.toTitle() ?: "-", fontWeight = FontWeight.SemiBold)
+                            if (next != null) Text((pos.kmToNext?.let { "${it}km - " } ?: "") + TimeUtil.hhmmTo12h(next.eta.ifEmpty { next.sta }), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Box(Modifier.width(1.dp).height(52.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(t("To Reach"), style = MaterialTheme.typography.labelMedium)
+                            Text(dest.name.toTitle(), fontWeight = FontWeight.SemiBold)
+                            val left = if (s.totalKm > 0 && s.coveredKm > 0) "${(s.totalKm - s.coveredKm).coerceAtLeast(0)}km - " else ""
+                            Text(left + TimeUtil.hhmmTo12h(dest.eta.ifEmpty { dest.sta }), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (delayMin != null && delayMin > 0) {
+                        Surface(color = LateRed, shape = RoundedCornerShape(6.dp)) {
+                            Text("${t("Delayed by")} ${TimeUtil.delayText(delayMin).removeSuffix(" late")}", color = Color.White, modifier = Modifier.fillMaxWidth().padding(10.dp), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
-                if (coaches.isEmpty()) Text(t("Coach position not available."))
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Close")) } },
-    )
+        }
+    }
 }
+
+// ------------------------------------------------------------------ Raw data
 
 @Composable
 fun RawDialog(raw: String, onDismiss: () -> Unit) {

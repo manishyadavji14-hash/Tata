@@ -334,6 +334,14 @@ private fun LazyListScope.coachesTab(r: ChartResult) {
         val seats = byCoach[c.cls to c.name].orEmpty()
         val full = seats.count { it.fromIdx <= r.boardIdx && it.toIdx >= r.destIdx }
         var open by remember { mutableStateOf(false) }
+        var layoutOpen by remember { mutableStateOf(false) }
+        if (layoutOpen) {
+            val rake = coaches.map { RakeCoach(it.name, it.cls) }
+            CoachLayoutDialog(
+                "${r.composition.trainNo} · ${r.code(r.boardIdx)} → ${r.code(r.destIdx)}",
+                rake, coaches.indexOf(c), vacancyMap(r),
+            ) { layoutOpen = false }
+        }
         OutlinedCard(onClick = { open = !open }, enabled = seats.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,11 +370,23 @@ private fun LazyListScope.coachesTab(r: ChartResult) {
                             Text(r.code(r.boardIdx), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 64.dp).weight(1f))
                             Text(r.code(r.destIdx), style = MaterialTheme.typography.labelSmall)
                         }
+                        androidx.compose.material3.TextButton(onClick = { layoutOpen = true }) { Text(t("Berth layout")) }
                     }
                 }
             }
         }
     }
+}
+
+/** coach -> berth -> free state for the user's stretch. */
+private fun vacancyMap(r: ChartResult): Map<String, Map<Int, BerthState>> {
+    val out = HashMap<String, HashMap<Int, BerthState>>()
+    r.vacancies.filter { it.toIdx > r.boardIdx && it.fromIdx < r.destIdx }.forEach { v ->
+        val full = v.fromIdx <= r.boardIdx && v.toIdx >= r.destIdx
+        val m = out.getOrPut(v.coach) { HashMap() }
+        if (full || m[v.berthNo] != BerthState.FullFree) m[v.berthNo] = if (full) BerthState.FullFree else BerthState.PartFree
+    }
+    return out
 }
 
 // ------------------------------------------------------------------ Charts tab

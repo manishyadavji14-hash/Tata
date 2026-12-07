@@ -17,12 +17,14 @@ import com.livechart.app.R
 object Notifier {
     const val CHANNEL_ALERTS = "alerts"
     const val CHANNEL_ALARM = "alarm"
+    const val CHANNEL_TRACK = "tracking"
 
     fun createChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERTS, "Chart alerts and reminders", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CHANNEL_ALARM, "Station alarm", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_TRACK, "Live train tracking", NotificationManager.IMPORTANCE_LOW))
     }
 
     fun canNotify(ctx: Context): Boolean =
@@ -51,4 +53,29 @@ object Notifier {
         } catch (_: SecurityException) {
         }
     }
+
+    /** Silent, sticky notification updated while a train is being tracked. */
+    fun showOngoing(ctx: Context, id: Int, title: String, text: String, extras: Map<String, String>) {
+        if (!canNotify(ctx)) return
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            extras.forEach { (k, v) -> putExtra(k, v) }
+        }
+        val pi = PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, CHANNEL_TRACK)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(ctx).notify(id, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancel(ctx: Context, id: Int) = NotificationManagerCompat.from(ctx).cancel(id)
 }
