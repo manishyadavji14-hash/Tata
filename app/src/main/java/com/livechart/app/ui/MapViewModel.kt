@@ -10,6 +10,7 @@ import com.livechart.app.data.LivePosition
 import com.livechart.app.data.LiveStatus
 import com.livechart.app.data.StationDb
 import com.livechart.app.data.TimeUtil
+import com.livechart.app.data.fullRoute
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -18,6 +19,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+
+/** A halt of the train, for drawing stops on the map. */
+data class MapStop(val code: String, val name: String, val lat: Double, val lon: Double, val wtt: Int, val eta: String?, val passed: Boolean, val isDest: Boolean, val platform: String)
 
 /** A train placed on the map. */
 data class MapTrain(
@@ -37,6 +41,12 @@ data class MapTrain(
     val route: List<Pair<Double, Double>>,
     val passedCount: Int,
     val fetchedAt: Long,
+    val stops: List<MapStop> = emptyList(),
+    /** Timetable serial of the last reported station; route points up to here are travelled. */
+    val lastWtt: Int = 0,
+    val destName: String = "",
+    val destEta: String? = null,
+    val kmLeft: Int? = null,
 )
 
 data class Viewport(val south: Double, val north: Double, val west: Double, val east: Double, val zoom: Double) {
@@ -80,6 +90,19 @@ class MapViewModel : ViewModel() {
         private set
     /** "all", "fav" or "mine". */
     var filter by mutableStateOf("all")
+
+    /** Detailed route (halts + passing stations) per train, loaded when a train is selected. */
+    var routes by mutableStateOf<Map<String, List<com.livechart.app.data.GpsTrack.Point>>>(emptyMap())
+        private set
+
+    fun loadRoute(trainNo: String) {
+        if (trainNo in routes) return
+        val c = statusCache[trainNo] ?: return
+        viewModelScope.launch {
+            val full = runCatching { gate.withPermit { Ntes.client.fullRoute(trainNo, c.status.startDate) } }.getOrDefault(emptyMap())
+            routes = routes + (trainNo to com.livechart.app.data.GpsTrack.points(c.status, full))
+        }
+    }
 
     private var favourites: Set<String> = emptySet()
     private var mine: List<String> = emptyList()
@@ -304,6 +327,16 @@ class MapViewModel : ViewModel() {
                 reportAgeMin = est.reportAgeMin, estimated = p.estimated, atStation = p.atStation,
                 route = route, passedCount = s.stops.take(p.anchorIdx + 1).count { StationDb.latLon(it.code) != null },
                 fetchedAt = fetchedAt,
+                stops = s.stops.mapIndexedNotNull { i, st ->
+                    StationDb.latLon(st.code)?.let { ll ->
+                        val eta = if (i == 0) null else LivePosition.expectedArrival(s, st).first?.let { TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) }
+                        MapStop(st.code, StationDb.name(st.code) ?: StationDb.titleCase(st.name), ll.first, ll.second, st.wttSr, eta, i <= p.anchorIdx, i == s.stops.lastIndex, st.platform)
+                    }
+                },
+                lastWtt = if (p.atStation) s.stops[p.anchorIdx].wttSr else maxOf(s.lastStationSr, s.stops[p.anchorIdx].wttSr),
+                destName = StationDb.name(s.stops.last().code) ?: StationDb.titleCase(s.stops.last().name),
+                destEta = LivePosition.expectedArrival(s, s.stops.last()).first?.let { TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) },
+                kmLeft = if (s.totalKm > 0 && s.coveredKm > 0) (s.totalKm - s.coveredKm).coerceAtLeast(0) else null,
             )
         }
     }

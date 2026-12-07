@@ -224,5 +224,11 @@ By using Livechart you agree that:
         "min late" to "मिनट देर", "Favourite" to "पसंदीदा", "Add to favourites" to "पसंदीदा में जोड़ें",
         "Positions are estimated from NTES reports and move every 20 s; data refreshes every 2 min." to "स्थिति NTES रिपोर्ट से अनुमानित है, हर 20 सेकंड चलती है; डेटा हर 2 मिनट में ताज़ा होता है।",
         "Zoom in on a region to load the trains there." to "उस इलाके की ट्रेनें देखने के लिए ज़ूम इन करें।", "No running trains found here yet. Try zooming or Refresh." to "यहाँ अभी कोई चलती ट्रेन नहीं मिली। ज़ूम करें या रीफ़्रेश करें।",
+        "I'm on this train: use my GPS" to "मैं इसी ट्रेन में हूँ: मेरा GPS इस्तेमाल करें", "Shows the train at your real location instead of the last NTES report." to "आख़िरी NTES रिपोर्ट की जगह ट्रेन को आपकी असली लोकेशन पर दिखाता है।",
+        "Waiting for a GPS fix…" to "GPS सिग्नल का इंतज़ार…", "You are" to "आप", "away from this train's route, so NTES data is used." to "इस ट्रेन के रूट से दूर हैं, इसलिए NTES डेटा इस्तेमाल हो रहा है।",
+        "Train position now follows your GPS." to "ट्रेन की स्थिति अब आपके GPS से चल रही है।", "Position from your phone's GPS" to "स्थिति आपके फ़ोन के GPS से",
+        "You are here (GPS)" to "आप यहाँ हैं (GPS)", "At" to "पर",
+        "Route to destination" to "गंतव्य तक का रास्ता", "stops left" to "स्टॉप बाकी", "km left" to "km बाकी", "Destination" to "गंतव्य",
+        "Tap a stop on the map for its time" to "समय देखने के लिए नक्शे पर स्टॉप टैप करें", "Passed" to "निकल चुकी",
     )
 }

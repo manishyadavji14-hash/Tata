@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -73,6 +74,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -261,14 +263,32 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     // Re-estimate every 30 s so the train keeps moving between NTES reports.
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); tick++ } }
-    val est = remember(s, tick) { s?.let { LivePosition.estimate(it) } }
+    val baseEst = remember(s, tick) { s?.let { LivePosition.estimate(it) } }
+    var speedOn by rememberSaveable { mutableStateOf(false) }
+    var useGps by rememberSaveable { mutableStateOf(false) }
+    val gps = rememberGpsSpeed(speedOn)
+    // When the user is on this train, place it from the phone's GPS instead of the NTES report.
+    val gpsFix = remember(s, vm.route, gps.lat, gps.lon, useGps, speedOn) {
+        val la = gps.lat; val lo = gps.lon
+        if (useGps && speedOn && s != null && la != null && lo != null) com.livechart.app.data.GpsTrack.locate(s, vm.route, la, lo) else null
+    }
+    val est = remember(baseEst, gpsFix, gps.speed) {
+        val f = gpsFix
+        if (baseEst != null && f != null && f.offRouteKm < 5.0) {
+            val km = f.kmToNext
+            val eta = if (km != null && gps.speed > 8f) TimeUtil.nowIst().plusMinutes((km / gps.speed * 60).toLong()) else baseEst.nextEta
+            baseEst.copy(
+                position = f.position, kmToNextNow = km?.let { kotlin.math.round(it).toInt() }, nextEta = eta, nextEtaEstimated = true,
+                gps = true, gpsAccuracyM = gps.accuracy.toInt(), gpsSpeedKmh = gps.speed.toInt(),
+            )
+        } else baseEst
+    }
     val pos = est?.position
     var dateMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
     var coachAt by remember { mutableStateOf<LiveStop?>(null) }
     var stopAction by remember { mutableStateOf<LiveStop?>(null) }
-    var speedOn by rememberSaveable { mutableStateOf(false) }
     val locate = rememberLocationEnabler()
     val alarmCodes = nav.alarms.filter { it.active && it.trainNo == route.trainNo }.map { it.station }.toSet()
     val hi = LocalHindi.current
@@ -344,7 +364,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     PillChip(t("Share"), Icons.Default.Share) { shareText(ctx, shareStatus(route.trainNo, vm.trainName, s, pos)) }
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
-                if (speedOn) TrainSpeedCard { speedOn = false }
+                if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 if (s != null && est != null) Timeline(s, est, vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v }, alarmCodes, Modifier.weight(1f), onStop = { stopAction = it })
@@ -431,32 +451,52 @@ private fun PillChip(text: String, icon: androidx.compose.ui.graphics.vector.Ima
 // ------------------------------------------------------------------ Train speed card
 
 @Composable
-private fun TrainSpeedCard(onClose: () -> Unit) {
-    val gps = rememberGpsSpeed(true)
+private fun TrainSpeedCard(gps: GpsSpeedState, useGps: Boolean, offRouteKm: Double?, onGps: (Boolean) -> Unit, onClose: () -> Unit) {
     Surface(color = Color(0xFF151A2B), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t("Train speed"), color = Color.White, fontWeight = FontWeight.Bold)
-                Text(
-                    t("From your phone's GPS") + if (gps.accuracy > 0) " · ±${gps.accuracy.toInt()} m" else " · " + t("waiting for GPS…"),
-                    color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall,
-                )
-                Text("${t("Max Speed")} ${gps.max.toInt()} km/h", color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall)
-            }
-            Box(Modifier.size(width = 110.dp, height = 70.dp), contentAlignment = Alignment.BottomCenter) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 9.dp.toPx()
-                    val arc = Size(size.width - stroke, (size.width - stroke))
-                    val topLeft = Offset(stroke / 2, stroke / 2)
-                    drawArc(Color(0xFF3A3F55), 180f, 180f, false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
-                    drawArc(Color(0xFFFFC107), 180f, 180f * (gps.speed / 160f).coerceIn(0f, 1f), false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("Train speed"), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        t("From your phone's GPS") + if (gps.accuracy > 0) " · ±${gps.accuracy.toInt()} m" else " · " + t("waiting for GPS…"),
+                        color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("${t("Max Speed")} ${gps.max.toInt()} km/h", color = Color(0xFFB0B4BE), style = MaterialTheme.typography.bodySmall)
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${gps.speed.toInt()}", color = Color(0xFFFFC107), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("km/h", color = Color(0xFFB0B4BE), fontSize = 10.sp)
+                Box(Modifier.size(width = 110.dp, height = 70.dp), contentAlignment = Alignment.BottomCenter) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 9.dp.toPx()
+                        val arc = Size(size.width - stroke, (size.width - stroke))
+                        val topLeft = Offset(stroke / 2, stroke / 2)
+                        drawArc(Color(0xFF3A3F55), 180f, 180f, false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                        drawArc(Color(0xFFFFC107), 180f, 180f * (gps.speed / 160f).coerceIn(0f, 1f), false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${gps.speed.toInt()}", color = Color(0xFFFFC107), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("km/h", color = Color(0xFFB0B4BE), fontSize = 10.sp)
+                    }
                 }
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close"), tint = Color.White) }
             }
-            IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close"), tint = Color.White) }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFF2C3248))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.MyLocation, null, tint = if (useGps) Color(0xFF64B5F6) else Color(0xFF8A8F98), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t("I'm on this train: use my GPS"), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        when {
+                            !useGps -> t("Shows the train at your real location instead of the last NTES report.")
+                            offRouteKm == null -> t("Waiting for a GPS fix…")
+                            offRouteKm >= 5.0 -> "${t("You are")} ${offRouteKm.toInt()} km ${t("away from this train's route, so NTES data is used.")}"
+                            else -> t("Train position now follows your GPS.")
+                        },
+                        color = if (useGps && (offRouteKm ?: 0.0) >= 5.0) Color(0xFFFFB74D) else Color(0xFFB0B4BE),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Switch(checked = useGps, onCheckedChange = onGps)
+            }
         }
     }
 }
@@ -499,7 +539,7 @@ private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, ro
     LazyColumn(modifier, state = listState) {
         items(rows.size) { k ->
             when (val r = rows[k]) {
-                is Row_.Halt -> HaltRow(s, r.idx, pos, s.stops[r.idx].code in alarmCodes, onStop)
+                is Row_.Halt -> HaltRow(s, r.idx, pos, s.stops[r.idx].code in alarmCodes, est.gps, onStop)
                 is Row_.Passing -> PassingRow(s, r, pos, r.idx in expanded.value) {
                     expanded.value = if (r.idx in expanded.value) expanded.value - r.idx else expanded.value + r.idx
                 }
@@ -536,7 +576,7 @@ private fun TrainDot() {
 }
 
 @Composable
-private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, hasAlarm: Boolean, onStop: (LiveStop) -> Unit) {
+private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, hasAlarm: Boolean, fromGps: Boolean, onStop: (LiveStop) -> Unit) {
     val st = s.stops[i]
     val hi = LocalHindi.current
     val passed = LivePosition.isPassed(i, pos)
@@ -574,6 +614,7 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, hasAlarm: Boolea
             )
             if (here) Text(
                 when {
+                    fromGps -> t("You are here (GPS)")
                     pos!!.estimated -> t("Probably here (estimated, not yet reported)")
                     s.lastEvent.equals("AR", true) -> t("Train is here")
                     else -> t("At this station")
@@ -656,8 +697,12 @@ private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
         Rail(topPassed = true, bottomPassed = false, showTop = true, showBottom = true) { TrainDot() }
         Surface(color = Color(0xFF1F2433), shape = RoundedCornerShape(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                val verb = if (s.lastEvent.equals("AR", true) && !pos.estimated) t("Arrived at") else t("Departed from")
-                Text("$verb $lastName$reported", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                if (est.gps) {
+                    Text("📍 " + t("You are here (GPS)"), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    val verb = if (s.lastEvent.equals("AR", true) && !pos.estimated) t("Arrived at") else t("Departed from")
+                    Text("$verb $lastName$reported", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                }
                 if (next != null) {
                     val eta = est.nextEta?.let { " · ETA " + (if (est.nextEtaEstimated) "~" else "") + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: ""
                     Text(
@@ -674,6 +719,13 @@ private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
 /** "NTES report 10 min old" — shown so stale data is never presented as live. */
 @Composable
 private fun ReportAge(est: com.livechart.app.data.LiveEstimate, color: Color) {
+    if (est.gps) {
+        Text(
+            t("Position from your phone's GPS") + (est.gpsAccuracyM?.let { " · ±$it m" } ?: "") + (est.gpsSpeedKmh?.let { " · $it km/h" } ?: ""),
+            color = Color(0xFF64B5F6), style = MaterialTheme.typography.labelSmall,
+        )
+        return
+    }
     val age = est.reportAgeMin ?: return
     val txt = when {
         age < 1 -> t("NTES report just now")
@@ -733,6 +785,8 @@ private fun SummaryPanel(s: LiveStatus, est: com.livechart.app.data.LiveEstimate
     val headline = when {
         s.reachedDestination -> t("Reached destination")
         pos?.notStarted == true -> t("Yet to start from source")
+        est.gps && pos?.atStation == true -> "📍 ${t("At")} ${s.stops[pos.anchorIdx].name.toTitle()} (GPS)"
+        est.gps -> "📍 " + (est.kmToNextNow?.let { k -> next?.let { "$k km ${t("to")} ${it.name.toTitle()}" } } ?: t("You are here (GPS)"))
         pos?.atStation == true && pos.estimated -> "${t("Probably at")} ${s.stops[pos.anchorIdx].name.toTitle()}"
         pos?.atStation == true -> "${t("Arrived at")} ${s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()}"
         else -> "${t("Departed from")} ${s.lastStationName.ifEmpty { s.lastStation }.toTitle()}" +

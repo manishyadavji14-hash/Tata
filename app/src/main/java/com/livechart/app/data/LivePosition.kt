@@ -33,6 +33,10 @@ data class LiveEstimate(
     val nextEtaEstimated: Boolean,
     /** Estimated km left to the next halt now. */
     val kmToNextNow: Int?,
+    /** True when the position comes from the phone's GPS (user is on the train). */
+    val gps: Boolean = false,
+    val gpsAccuracyM: Int? = null,
+    val gpsSpeedKmh: Int? = null,
 )
 
 object LivePosition {

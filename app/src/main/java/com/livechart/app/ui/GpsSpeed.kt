@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +25,9 @@ class GpsSpeedState {
     var distanceM by mutableFloatStateOf(0f)
     var accuracy by mutableFloatStateOf(0f)
     var startedAt by mutableLongStateOf(0L)
+    var lat by mutableStateOf<Double?>(null)
+    var lon by mutableStateOf<Double?>(null)
+    var fixAt by mutableLongStateOf(0L)
     internal var last: Location? = null
 
     fun reset() {
@@ -59,6 +63,9 @@ fun rememberGpsSpeed(active: Boolean): GpsSpeedState {
             if (prev != null && loc.accuracy < 50) state.distanceM += prev.distanceTo(loc)
             state.accuracy = loc.accuracy
             state.last = loc
+            state.lat = loc.latitude
+            state.lon = loc.longitude
+            state.fixAt = System.currentTimeMillis()
             if (state.startedAt == 0L) state.startedAt = System.currentTimeMillis()
         }
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener) }

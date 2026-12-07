@@ -82,6 +82,38 @@ private fun delayColor(d: Int?): Int = when {
 }
 
 private val FAV_GOLD = 0xFFFFB300.toInt()
+
+/** Stop dot (passed = blue, upcoming = white ring) or a flag with the name for the destination. */
+private fun stopIcon(ctx: Context, passed: Boolean, dest: Boolean, label: String?, selected: Boolean): BitmapDrawable {
+    val key = "stop|$passed|$dest|$label|$selected"
+    iconCache[key]?.let { return it }
+    val d = ctx.resources.displayMetrics.density
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    if (dest) {
+        p.textSize = 12 * d; p.typeface = Typeface.DEFAULT_BOLD
+        val text = "🏁 " + (label ?: "")
+        val tw = p.measureText(text)
+        val w = (tw + 20 * d).toInt(); val h = (40 * d).toInt()
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = ACanvas(bmp)
+        p.color = 0xFFD84315.toInt()
+        cv.drawRoundRect(RectF(0f, 0f, w.toFloat(), 26 * d), 10 * d, 10 * d, p)
+        val path = android.graphics.Path().apply { moveTo(w / 2f - 7 * d, 25 * d); lineTo(w / 2f + 7 * d, 25 * d); lineTo(w / 2f, 38 * d); close() }
+        cv.drawPath(path, p)
+        p.color = android.graphics.Color.WHITE
+        cv.drawText(text, 10 * d, 18 * d, p)
+        return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
+    }
+    val sz = ((if (selected) 20 else 14) * d).toInt()
+    val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+    val cv = ACanvas(bmp)
+    val r = sz / 2f
+    p.color = if (passed) 0xFF2962FF.toInt() else 0xFFFF6D00.toInt()
+    cv.drawCircle(r, r, r, p)
+    p.color = if (passed) 0xFFBBDEFB.toInt() else android.graphics.Color.WHITE
+    cv.drawCircle(r, r, r * 0.55f, p)
+    return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
+}
 private val iconCache = HashMap<String, BitmapDrawable>()
 
 /** Round badge with the train number, used as the map marker. Cached per look. */
@@ -122,6 +154,8 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
     var selected by remember { mutableStateOf<String?>(route.focusTrain) }
     var myLoc by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
     var centred by remember { mutableStateOf(false) }
+    var selectedStop by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selected) { selectedStop = null; selected?.let { vm.loadRoute(it) } }
     val locate = rememberLocationEnabler()
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
     val myTrains = remember(nav.searches, nav.alarms, nav.journeys) {
@@ -202,11 +236,32 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
                 if (rails) mv.overlays.add(railOverlay)
                 myLoc?.let { mv.overlays.add(it) }
                 val sel = vm.trains.firstOrNull { it.trainNo == selected }
-                if (sel != null && sel.route.size > 1) {
-                    val done = sel.route.take(sel.passedCount) + listOf(sel.lat to sel.lon)
-                    val ahead = listOf(sel.lat to sel.lon) + sel.route.drop(sel.passedCount)
-                    mv.overlays.add(Polyline(mv).apply { setPoints(done.map { GeoPoint(it.first, it.second) }); outlinePaint.color = 0xFF2962FF.toInt(); outlinePaint.strokeWidth = 10f })
-                    mv.overlays.add(Polyline(mv).apply { setPoints(ahead.map { GeoPoint(it.first, it.second) }); outlinePaint.color = 0xAA9E9E9E.toInt(); outlinePaint.strokeWidth = 8f })
+                if (sel != null) {
+                    // Route through every station (halts + passing) when loaded, else through halts only.
+                    val pts = vm.routes[sel.trainNo]?.takeIf { it.size > 1 }?.map { Triple(it.wtt, it.lat, it.lon) }
+                        ?: sel.stops.map { Triple(it.wtt, it.lat, it.lon) }
+                    val here = GeoPoint(sel.lat, sel.lon)
+                    val done = pts.filter { it.first <= sel.lastWtt }.map { GeoPoint(it.second, it.third) } + here
+                    val ahead = listOf(here) + pts.filter { it.first > sel.lastWtt }.map { GeoPoint(it.second, it.third) }
+                    if (done.size > 1) mv.overlays.add(Polyline(mv).apply {
+                        setPoints(done); outlinePaint.color = 0xFF2962FF.toInt(); outlinePaint.strokeWidth = 11f; outlinePaint.strokeCap = Paint.Cap.ROUND
+                    })
+                    if (ahead.size > 1) {
+                        mv.overlays.add(Polyline(mv).apply { setPoints(ahead); outlinePaint.color = 0x55000000; outlinePaint.strokeWidth = 14f; outlinePaint.strokeCap = Paint.Cap.ROUND })
+                        mv.overlays.add(Polyline(mv).apply {
+                            setPoints(ahead); outlinePaint.color = 0xFFFF6D00.toInt(); outlinePaint.strokeWidth = 9f; outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(28f, 14f), 0f)
+                        })
+                    }
+                    sel.stops.forEach { st ->
+                        mv.overlays.add(Marker(mv).apply {
+                            position = GeoPoint(st.lat, st.lon)
+                            icon = stopIcon(ctx, st.passed, st.isDest, if (st.isDest) st.name else null, st.code == selectedStop)
+                            setAnchor(Marker.ANCHOR_CENTER, if (st.isDest) Marker.ANCHOR_BOTTOM else Marker.ANCHOR_CENTER)
+                            setOnMarkerClickListener { _, _ -> selectedStop = st.code; true }
+                            infoWindow = null
+                        })
+                    }
                 }
                 val compact = mv.zoomLevelDouble < 7.5
                 // Favourites and the selected train are drawn last so they sit on top.
@@ -272,6 +327,21 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
                 }
                 vm.error?.takeIf { !vm.loading }?.let { e -> Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) { Text(t(e), Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall) } }
                 val sel = vm.trains.firstOrNull { it.trainNo == selected }
+                val stop = sel?.stops?.firstOrNull { it.code == selectedStop }
+                if (stop != null) Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp, color = MaterialTheme.colorScheme.surface) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CodeBadge(stop.code, 48)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stop.name + if (stop.isDest) " · " + t("Destination") else "", fontWeight = FontWeight.Bold)
+                            Text(
+                                (if (stop.passed) t("Passed") else "ETA " + (stop.eta ?: "--")) + (if (stop.platform.isNotEmpty() && stop.platform != "0") " · PF ${stop.platform}" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        IconButton(onClick = { selectedStop = null }) { Icon(Icons.Default.Close, t("Close")) }
+                    }
+                }
                 if (sel != null) TrainCard(
                     sel, fav = sel.trainNo in nav.favourites,
                     onFav = { nav.toggleFavourite(sel.trainNo) },
@@ -340,6 +410,16 @@ private fun TrainCard(tr: MapTrain, fav: Boolean, onFav: () -> Unit, onLive: () 
             }
             Text(tr.headline, fontWeight = FontWeight.SemiBold)
             if (tr.nextName != null) Text("${t("Next")}: ${tr.nextName}" + (tr.nextEta?.let { " · ETA $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+            if (tr.destName.isNotEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = Color(0xFFFF6D00))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "${t("Route to destination")}: ${tr.destName}" + (tr.destEta?.let { " · ETA $it" } ?: "") +
+                        (tr.kmLeft?.let { " · $it ${t("km left")}" } ?: "") + " · ${tr.stops.count { !it.passed }} ${t("stops left")}",
+                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(t("Tap a stop on the map for its time"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val d = tr.delayMin
