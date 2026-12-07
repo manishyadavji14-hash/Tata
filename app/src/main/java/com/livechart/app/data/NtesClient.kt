@@ -147,6 +147,8 @@ data class LiveStatus(
     val lastEvent: String,
     val nextStation: String,
     val nextStationName: String,
+    /** When NTES received the last position report, e.g. "07-Dec-2026 20:26". */
+    val reportTime: String,
     val delayMin: String,
     val totalKm: Int,
     val coveredKm: Int,
@@ -306,6 +308,7 @@ class NtesClient {
             lastStationSr = o.s("LSTNSR").toIntOrNull() ?: 0, lastStation = o.s("LSTN"),
             lastStationName = o.s("LSTNN"), lastEvent = o.s("LEVNT"),
             nextStation = o.s("NSTN"), nextStationName = o.s("NSTNN"),
+            reportTime = o.s("LTIME").ifEmpty { o.s("LUPDT") },
             delayMin = o.s("LDEL"), totalKm = o.s("TTLDIST").toIntOrNull() ?: 0,
             coveredKm = o.s("LDSRC").toIntOrNull() ?: 0, reachedDestination = o.flag("isArrDSTN"),
             stops = stops,

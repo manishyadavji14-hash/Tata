@@ -20,6 +20,19 @@ data class TrainPosition(
     /** Distance left to the next halt, if NTES sent the distance covered. */
     val kmToNext: Int?,
     val notStarted: Boolean,
+    /** True when this position is the app's estimate, not yet reported by NTES. */
+    val estimated: Boolean = false,
+)
+
+/** NTES report age plus an estimate of where the train is now. */
+data class LiveEstimate(
+    val position: TrainPosition?,
+    val reportAt: java.time.LocalDateTime?,
+    val reportAgeMin: Long?,
+    val nextEta: java.time.LocalDateTime?,
+    val nextEtaEstimated: Boolean,
+    /** Estimated km left to the next halt now. */
+    val kmToNextNow: Int?,
 )
 
 object LivePosition {
@@ -61,6 +74,75 @@ object LivePosition {
         }.coerceIn(0.05f, 0.95f)
         val kmToNext = if (covered > 0 && b.distanceKm >= covered) b.distanceKm - covered else null
         return TrainPosition(anchor, false, fraction, next, kmToNext, false)
+    }
+
+    private val reportFmt = java.time.format.DateTimeFormatter.ofPattern("d-MMM-yyyy H:mm", java.util.Locale.ENGLISH)
+
+    fun reportTime(s: LiveStatus): java.time.LocalDateTime? {
+        val t = s.reportTime.trim()
+        runCatching { return java.time.LocalDateTime.parse(t, reportFmt) }
+        val start = TimeUtil.parseNtesDate(s.startDate) ?: return null
+        return TimeUtil.parseNtesTime(t, start)
+    }
+
+    /**
+     * Expected arrival at a halt: NTES ETA when present, otherwise scheduled time plus
+     * the delay NTES gives for that halt (or the train's current delay).
+     * Returns the time and whether it was estimated by the app.
+     */
+    fun expectedArrival(s: LiveStatus, stop: LiveStop): Pair<java.time.LocalDateTime?, Boolean> {
+        val start = TimeUtil.parseNtesDate(s.startDate) ?: return null to false
+        TimeUtil.parseNtesTime(stop.eta, start)?.let { return it to false }
+        val sch = TimeUtil.parseNtesTime(stop.sta, start) ?: TimeUtil.parseNtesTime(stop.std, start) ?: return null to false
+        val d = TimeUtil.delayMinutes(stop.delayArr) ?: s.delayMin.toIntOrNull() ?: 0
+        return sch.plusMinutes(d.toLong()) to true
+    }
+
+    fun expectedDeparture(s: LiveStatus, stop: LiveStop): java.time.LocalDateTime? {
+        val start = TimeUtil.parseNtesDate(s.startDate) ?: return null
+        TimeUtil.parseNtesTime(stop.etd, start)?.let { return it }
+        val sch = TimeUtil.parseNtesTime(stop.std, start) ?: return null
+        val d = TimeUtil.delayMinutes(stop.delayDep) ?: s.delayMin.toIntOrNull() ?: 0
+        return sch.plusMinutes(d.toLong())
+    }
+
+    /**
+     * NTES reports can be 10+ minutes old. When the report is older than 3 minutes,
+     * move the train along by time: if the expected arrival at the next halt has
+     * passed, the train is probably there (marked as estimated).
+     */
+    fun estimate(s: LiveStatus, now: java.time.LocalDateTime = TimeUtil.nowIst()): LiveEstimate {
+        val p = locate(s)
+        val reportAt = reportTime(s)
+        val age = reportAt?.let { java.time.Duration.between(it, now).toMinutes() }
+        val next = p?.nextIdx?.let { s.stops[it] }
+        val (nextEta, etaEst) = next?.let { expectedArrival(s, it) } ?: (null to false)
+        if (p == null || p.notStarted || s.reachedDestination || next == null) return LiveEstimate(p, reportAt, age, nextEta, etaEst, p?.kmToNext)
+
+        val stale = age != null && age >= 3
+        if (p.atStation) {
+            // Standing at a halt: if the expected departure has passed, it has probably left.
+            val dep = expectedDeparture(s, s.stops[p.anchorIdx])
+            if (stale && dep != null && now.isAfter(dep.plusMinutes(2))) {
+                val est = p.copy(atStation = false, fraction = 0.1f, estimated = true)
+                return LiveEstimate(est, reportAt, age, nextEta, etaEst, p.kmToNext)
+            }
+            return LiveEstimate(p, reportAt, age, nextEta, etaEst, p.kmToNext)
+        }
+        if (!stale || reportAt == null || nextEta == null || !nextEta.isAfter(reportAt)) {
+            return LiveEstimate(p, reportAt, age, nextEta, etaEst, p.kmToNext)
+        }
+        if (!now.isBefore(nextEta)) {
+            val at = TrainPosition(p.nextIdx!!, true, 0f, p.nextIdx + 1, null, false, estimated = true)
+                .let { if (it.nextIdx!! > s.stops.lastIndex) it.copy(nextIdx = null) else it }
+            return LiveEstimate(at, reportAt, age, nextEta, etaEst, 0)
+        }
+        val total = java.time.Duration.between(reportAt, nextEta).seconds.toFloat()
+        val done = java.time.Duration.between(reportAt, now).seconds.toFloat()
+        val tp = (done / total).coerceIn(0f, 1f)
+        val frac = (p.fraction + (1 - p.fraction) * tp).coerceAtMost(0.97f)
+        val km = p.kmToNext?.let { (it * (1 - tp)).toInt() }
+        return LiveEstimate(p.copy(fraction = frac, kmToNext = km, estimated = true), reportAt, age, nextEta, etaEst, km)
     }
 
     /** Halts already reached or passed. */

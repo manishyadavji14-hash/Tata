@@ -103,11 +103,13 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     private fun postTracking(s: LiveStatus) {
         val ctx = getApplication<android.app.Application>()
         val hi = com.livechart.app.data.LocalStore(ctx).language == "hi"
-        val p = com.livechart.app.data.LivePosition.locate(s)
+        val e = com.livechart.app.data.LivePosition.estimate(s)
+        val p = e.position
         val next = p?.nextIdx?.let { s.stops[it] }
         val title = when {
             s.reachedDestination -> Lang.t(hi, "Reached destination")
-            next != null && p.kmToNext != null -> "${p.kmToNext} km ${Lang.t(hi, "to")} ${next.name}"
+            p?.atStation == true && p.estimated -> "${Lang.t(hi, "Probably at")} ${s.stops[p.anchorIdx].name}"
+            next != null && e.kmToNextNow != null -> "${if (p?.estimated == true) "~" else ""}${e.kmToNextNow} km ${Lang.t(hi, "to")} ${next.name}"
             next != null -> "${Lang.t(hi, "Next stop")}: ${next.name}"
             else -> s.position
         }

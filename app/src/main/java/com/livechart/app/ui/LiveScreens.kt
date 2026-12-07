@@ -252,7 +252,11 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     LaunchedEffect(route) { vm.open(route.trainNo, route.startDate) }
     val ctx = LocalContext.current
     val s = vm.status
-    val pos = s?.let { LivePosition.locate(it) }
+    // Re-estimate every 30 s so the train keeps moving between NTES reports.
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); tick++ } }
+    val est = remember(s, tick) { s?.let { LivePosition.estimate(it) } }
+    val pos = est?.position
     var dateMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
@@ -286,13 +290,14 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                             Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.size(4.dp))
-                                Text(dateLabel(vm.startDate), style = MaterialTheme.typography.labelLarge)
+                                val running = vm.instances.firstOrNull { it.startDate == vm.startDate }?.status == 1
+                                Text(if (running) t("Running now") else dateLabel(vm.startDate), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                         DropdownMenu(expanded = dateMenu, onDismissRequest = { dateMenu = false }) {
                             vm.instances.forEach { inst ->
                                 DropdownMenuItem(
-                                    text = { Column { Text(dateLabel(inst.startDate) + " · " + inst.startDate); Text(inst.position, style = MaterialTheme.typography.bodySmall, maxLines = 2) } },
+                                    text = { Column { Text((if (inst.status == 1) t("Running now") + " · " else "") + t("Started") + " " + inst.startDate); Text(inst.position, style = MaterialTheme.typography.bodySmall, maxLines = 2) } },
                                     onClick = { dateMenu = false; vm.selectDate(inst.startDate) },
                                 )
                             }
@@ -333,8 +338,8 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                 if (speedOn) TrainSpeedCard { speedOn = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                if (s != null) Timeline(s, pos, vm.route, vm.updatedAt, Modifier.weight(1f), onStop = { stopAction = it })
-                if (s != null) SummaryPanel(s, pos, vm.updatedAt, vm.loading) { vm.refresh() }
+                if (s != null && est != null) Timeline(s, est, vm.route, Modifier.weight(1f), onStop = { stopAction = it })
+                if (s != null && est != null) SummaryPanel(s, est, vm.updatedAt, vm.loading) { vm.refresh() }
             }
         }
     }
@@ -465,9 +470,10 @@ private sealed interface Row_ {
 }
 
 @Composable
-private fun Timeline(s: LiveStatus, pos: TrainPosition?, route: Map<Int, Pair<String, String>>, updatedAt: Long, modifier: Modifier, onStop: (LiveStop) -> Unit) {
+private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, route: Map<Int, Pair<String, String>>, modifier: Modifier, onStop: (LiveStop) -> Unit) {
+    val pos = est.position
     val expanded = remember { mutableStateOf(setOf<Int>()) }
-    val rows = remember(s, route, expanded.value) {
+    val rows = remember(s, route, expanded.value, pos) {
         buildList {
             s.stops.forEachIndexed { i, st ->
                 add(Row_.Halt(i))
@@ -493,7 +499,7 @@ private fun Timeline(s: LiveStatus, pos: TrainPosition?, route: Map<Int, Pair<St
                 is Row_.Passing -> PassingRow(s, r, pos, r.idx in expanded.value) {
                     expanded.value = if (r.idx in expanded.value) expanded.value - r.idx else expanded.value + r.idx
                 }
-                is Row_.Marker -> MarkerRow(s, pos!!, updatedAt)
+                is Row_.Marker -> MarkerRow(s, est)
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -532,7 +538,8 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveSto
     val passed = LivePosition.isPassed(i, pos)
     val here = pos != null && pos.anchorIdx == i && pos.atStation
     val isAnchor = pos != null && pos.anchorIdx == i
-    val bottomPassed = pos != null && !pos.notStarted && i < pos.anchorIdx
+    // The line below a halt is travelled once the train has left it.
+    val bottomPassed = pos != null && !pos.notStarted && (i < pos.anchorIdx || (i == pos.anchorIdx && !pos.atStation))
     val delay = TimeUtil.delayMinutes(st.delayArr.ifEmpty { st.delayDep })
         ?.takeIf { st.delayArr.isNotEmpty() } ?: TimeUtil.delayMinutes(st.delayDep)
     Row(
@@ -540,7 +547,7 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveSto
             .background(if (isAnchor) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
             .clickable { onStop(st) }.padding(start = 10.dp, end = 10.dp),
     ) {
-        Column(Modifier.width(70.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.End) { TimePair(st.sta, st.eta, st.delayArr) }
+        Column(Modifier.width(70.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.End) { TimePair(st.sta, st.eta, st.delayArr, s.delayMin, !passed) }
         Rail(topPassed = passed, bottomPassed = bottomPassed, showTop = i > 0, showBottom = i < s.stops.lastIndex) {
             if (here) TrainDot()
             else Box(
@@ -558,7 +565,14 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveSto
                 "${st.distanceKm} km" + if (st.platform.isNotEmpty() && st.platform != "0") " · PF ${st.platform}" else "",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (here) Text(t(if (s.lastEvent.equals("AR", true)) "Train is here" else "At this station"), color = RailBlue, style = MaterialTheme.typography.labelMedium)
+            if (here) Text(
+                when {
+                    pos!!.estimated -> t("Probably here (estimated, not yet reported)")
+                    s.lastEvent.equals("AR", true) -> t("Train is here")
+                    else -> t("At this station")
+                },
+                color = RailBlue, style = MaterialTheme.typography.labelMedium,
+            )
         }
         Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.End) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,14 +587,14 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, onStop: (LiveSto
                 }
             }
             Spacer(Modifier.height(4.dp))
-            TimePair(st.std, st.etd, st.delayDep)
+            TimePair(st.std, st.etd, st.delayDep, s.delayMin, !passed)
         }
     }
 }
 
 @Composable
 private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open: Boolean, onToggle: () -> Unit) {
-    val passedSeg = pos != null && !pos.notStarted && r.idx < pos.anchorIdx
+    val passedSeg = pos != null && !pos.notStarted && (r.idx < pos.anchorIdx || (r.idx == pos.anchorIdx && !pos.atStation))
     Column {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
             Spacer(Modifier.width(70.dp))
@@ -625,25 +639,40 @@ private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open
 }
 
 @Composable
-private fun MarkerRow(s: LiveStatus, pos: TrainPosition, updatedAt: Long) {
+private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
+    val pos = est.position ?: return
     val next = pos.nextIdx?.let { s.stops[it] }
     val lastName = s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()
+    val reported = est.reportAt?.let { " ${t("at")} " + it.toLocalTime().toString().take(5) } ?: ""
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
         Spacer(Modifier.width(70.dp))
         Rail(topPassed = true, bottomPassed = false, showTop = true, showBottom = true) { TrainDot() }
         Surface(color = Color(0xFF1F2433), shape = RoundedCornerShape(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("${t("Departed from")} $lastName", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                val verb = if (s.lastEvent.equals("AR", true) && !pos.estimated) t("Arrived at") else t("Departed from")
+                Text("$verb $lastName$reported", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                 if (next != null) {
+                    val eta = est.nextEta?.let { " · ETA " + (if (est.nextEtaEstimated) "~" else "") + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: ""
                     Text(
-                        (pos.kmToNext?.let { "$it km ${t("to")} " } ?: "${t("Next")}: ") + next.name.toTitle(),
+                        (est.kmToNextNow?.let { (if (pos.estimated) "~" else "") + "$it km ${t("to")} " } ?: "${t("Next")}: ") + next.name.toTitle() + eta,
                         color = Color(0xFFDADDE3), style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(ago(updatedAt), color = Color(0xFF9EA3AE), style = MaterialTheme.typography.labelSmall)
+                ReportAge(est, Color(0xFF9EA3AE))
             }
         }
     }
+}
+
+/** "NTES report 10 min old" — shown so stale data is never presented as live. */
+@Composable
+private fun ReportAge(est: com.livechart.app.data.LiveEstimate, color: Color) {
+    val age = est.reportAgeMin ?: return
+    val txt = when {
+        age < 1 -> t("NTES report just now")
+        else -> "${t("NTES report")} $age ${t("min old")}" + if (est.position?.estimated == true) " · " + t("position estimated") else ""
+    }
+    Text(txt, color = if (age >= 10) SwitchAmber else color, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable
@@ -654,22 +683,31 @@ private fun ago(ms: Long): String {
 }
 
 @Composable
-private fun TimePair(scheduled: String, expected: String, delay: String) {
+private fun TimePair(scheduled: String, expected: String, delay: String, trainDelay: String = "", upcoming: Boolean = false) {
     val sch = TimeUtil.hhmm(scheduled)
     val exp = TimeUtil.hhmm(expected)
-    val late = (TimeUtil.delayMinutes(delay) ?: 0) > 0
+    val d = TimeUtil.delayMinutes(delay) ?: if (upcoming) trainDelay.toIntOrNull() else null
+    val late = (d ?: 0) > 0
     if (!sch.contains(":")) {
         Text(t(sch.ifEmpty { "--" }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
-    val differs = exp.contains(":") && exp != sch
+    // NTES sends "**UA**" when it has no expected time; estimate it as scheduled + delay.
+    val shown = when {
+        exp.contains(":") -> TimeUtil.hhmmTo12h(exp)
+        d != null && d > 0 -> runCatching {
+            "~" + TimeUtil.hhmmTo12h(java.time.LocalTime.parse(sch, java.time.format.DateTimeFormatter.ofPattern("H:mm")).plusMinutes(d.toLong()).toString())
+        }.getOrNull()
+        else -> null
+    }
+    val differs = shown != null && shown.removePrefix("~") != TimeUtil.hhmmTo12h(sch)
     Text(
         TimeUtil.hhmmTo12h(sch), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textDecoration = if (differs) TextDecoration.LineThrough else null,
     )
-    if (exp.contains(":")) {
-        Text(TimeUtil.hhmmTo12h(exp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (late) LateRed else VacantGreen)
+    if (shown != null) {
+        Text(shown, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (late) LateRed else VacantGreen)
     }
 }
 
@@ -679,7 +717,8 @@ private fun String.toTitle(): String =
 // ------------------------------------------------------------------ Bottom summary panel
 
 @Composable
-private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, loading: Boolean, onRefresh: () -> Unit) {
+private fun SummaryPanel(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, updatedAt: Long, loading: Boolean, onRefresh: () -> Unit) {
+    val pos = est.position
     var open by rememberSaveable { mutableStateOf(false) }
     val next = pos?.nextIdx?.let { s.stops[it] }
     val dest = s.stops.last()
@@ -687,9 +726,10 @@ private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, lo
     val headline = when {
         s.reachedDestination -> t("Reached destination")
         pos?.notStarted == true -> t("Yet to start from source")
+        pos?.atStation == true && pos.estimated -> "${t("Probably at")} ${s.stops[pos.anchorIdx].name.toTitle()}"
         pos?.atStation == true -> "${t("Arrived at")} ${s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()}"
         else -> "${t("Departed from")} ${s.lastStationName.ifEmpty { s.lastStation }.toTitle()}" +
-            (pos?.kmToNext?.let { k -> next?.let { " · $k km ${t("to")} ${it.name.toTitle()}" } } ?: "")
+            (est.kmToNextNow?.let { k -> next?.let { " · " + (if (pos?.estimated == true) "~" else "") + "$k km ${t("to")} ${it.name.toTitle()}" } } ?: "")
     }
     Surface(shadowElevation = 12.dp, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -713,7 +753,7 @@ private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, lo
                             Box(Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp)) { Text("PF $pf", style = MaterialTheme.typography.labelSmall) }
                             Spacer(Modifier.size(6.dp))
                         }
-                        Text("${t("Updated")} ${ago(updatedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${t("Checked")} ${ago(updatedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 SmallFloatingActionButton(onClick = onRefresh) {
@@ -722,7 +762,8 @@ private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, lo
             }
             AnimatedVisibility(open) {
                 Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (s.position.isNotEmpty()) Text(s.position, style = MaterialTheme.typography.bodySmall)
+                    if (s.position.isNotEmpty()) Text("${t("Last NTES report")}: ${s.position}", style = MaterialTheme.typography.bodySmall)
+                    ReportAge(est, MaterialTheme.colorScheme.onSurfaceVariant)
                     Row {
                         Text(s.stops.first().name.toTitle(), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                         Text(dest.name.toTitle(), style = MaterialTheme.typography.labelMedium)
@@ -742,14 +783,19 @@ private fun SummaryPanel(s: LiveStatus, pos: TrainPosition?, updatedAt: Long, lo
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(t("Next Stop"), style = MaterialTheme.typography.labelMedium)
                             Text(next?.name?.toTitle() ?: "-", fontWeight = FontWeight.SemiBold)
-                            if (next != null) Text((pos.kmToNext?.let { "${it}km - " } ?: "") + TimeUtil.hhmmTo12h(next.eta.ifEmpty { next.sta }), style = MaterialTheme.typography.bodySmall)
+                            if (next != null) Text(
+                                (est.kmToNextNow?.let { "${it}km - " } ?: "") +
+                                    (est.nextEta?.let { (if (est.nextEtaEstimated) "~" else "") + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: "--"),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                         Box(Modifier.width(1.dp).height(52.dp).background(MaterialTheme.colorScheme.outlineVariant))
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(t("To Reach"), style = MaterialTheme.typography.labelMedium)
                             Text(dest.name.toTitle(), fontWeight = FontWeight.SemiBold)
                             val left = if (s.totalKm > 0 && s.coveredKm > 0) "${(s.totalKm - s.coveredKm).coerceAtLeast(0)}km - " else ""
-                            Text(left + TimeUtil.hhmmTo12h(dest.eta.ifEmpty { dest.sta }), style = MaterialTheme.typography.bodySmall)
+                            val (destEta, destEst) = LivePosition.expectedArrival(s, dest)
+                            Text(left + (destEta?.let { (if (destEst) "~" else "") + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: "--"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (delayMin != null && delayMin > 0) {

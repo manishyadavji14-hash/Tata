@@ -163,5 +163,8 @@ By using Livechart you agree that:
         "LOWER" to "लोअर", "MIDDLE" to "मिडिल", "UPPER" to "अपर", "S.LOWER" to "साइड लोअर", "S.UPPER" to "साइड अपर", "WINDOW" to "खिड़की", "AISLE" to "गलियारा",
         "By class" to "श्रेणी अनुसार", "Most free" to "सबसे ज़्यादा खाली", "Train order" to "ट्रेन क्रम", "Side middle" to "साइड मिडिल",
         "Window" to "खिड़की", "Aisle" to "गलियारा",
+        "Running now" to "अभी चल रही", "Started" to "शुरू", "Probably here (estimated, not yet reported)" to "शायद यहाँ है (अनुमान, अभी रिपोर्ट नहीं)",
+        "NTES report just now" to "NTES रिपोर्ट अभी", "NTES report" to "NTES रिपोर्ट", "min old" to "मिनट पुरानी", "position estimated" to "स्थिति अनुमानित",
+        "Probably at" to "शायद यहाँ", "Checked" to "जाँचा", "Last NTES report" to "आख़िरी NTES रिपोर्ट",
     )
 }
