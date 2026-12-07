@@ -53,19 +53,23 @@ val VacantGreen = Color(0xFF2E9E5B)
 val GapRed = Color(0xFFD9534F)
 val SwitchAmber = Color(0xFFE0A100)
 
+/**
+ * IRCTC chart berth codes. Sleeper/AC charts use single letters:
+ * L lower, M middle, U upper, R side lower, D side middle, P side upper.
+ * Chair cars use W window, M middle, S/A aisle.
+ */
 fun berthName(code: String): String = when (code.uppercase()) {
     "LB", "L" -> "Lower"
     "MB", "M" -> "Middle"
     "UB", "U" -> "Upper"
-    "SL", "SLB" -> "Side lower"
-    "SU", "SUB" -> "Side upper"
-    "SM" -> "Side middle"
+    "SL", "SLB", "R" -> "Side lower"
+    "SM", "D" -> "Side middle"
+    "SU", "SUB", "P" -> "Side upper"
     "WS", "W" -> "Window"
     "MS" -> "Middle seat"
-    "AS", "A" -> "Aisle"
-    "CB", "C" -> "Cabin"
-    "CP", "P" -> "Coupe"
-    "R" -> "Side"
+    "AS", "A", "S" -> "Aisle"
+    "CB" -> "Cabin"
+    "CP" -> "Coupe"
     else -> code
 }
 

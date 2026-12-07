@@ -161,5 +161,7 @@ By using Livechart you agree that:
         "Free whole journey" to "पूरी यात्रा खाली", "Free part of the way" to "कुछ हिस्सा खाली",
         "No berth layout for this coach (unreserved, luggage or engine)." to "इस कोच का बर्थ लेआउट नहीं है (जनरल, सामान या इंजन)।",
         "LOWER" to "लोअर", "MIDDLE" to "मिडिल", "UPPER" to "अपर", "S.LOWER" to "साइड लोअर", "S.UPPER" to "साइड अपर", "WINDOW" to "खिड़की", "AISLE" to "गलियारा",
+        "By class" to "श्रेणी अनुसार", "Most free" to "सबसे ज़्यादा खाली", "Train order" to "ट्रेन क्रम", "Side middle" to "साइड मिडिल",
+        "Window" to "खिड़की", "Aisle" to "गलियारा",
     )
 }

@@ -220,6 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         result = r.copy(
             homeClass = cls,
             plans = Planner.planOptions(r.vacancies, r.boardIdx, r.destIdx, cls),
+            fullSeats = r.fullSeats.sortedWith(Planner.seatOrder(cls)),
         )
     }
 
@@ -290,7 +291,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val stationIndex = HashMap<String, Int>()
             s.stations.forEachIndexed { i, st -> stationIndex.putIfAbsent(st.code, i) }
             val coachPos = comp.coaches.associate { "${it.cls}|${it.name}" to it.positionFromEngine }
-            val (vacancies, skipped) = Planner.buildVacancies(rows, stationIndex, coachPos)
+            // Coach names are unique within a class but can repeat across classes; only
+            // re-tag rows whose coach name belongs to exactly one class.
+            val coachClass = comp.coaches.groupBy { it.name }.filterValues { list -> list.map { it.cls }.distinct().size == 1 }
+                .mapValues { it.value.first().cls }
+            val clean = Planner.normalizeRows(rows, coachClass)
+            val (vacancies, skipped) = Planner.buildVacancies(clean, stationIndex, coachPos)
 
             val now = System.currentTimeMillis()
             val snapshot = Snapshot(
@@ -310,8 +316,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 chartType = chartType,
                 homeClass = home,
                 vacancies = vacancies,
-                fullSeats = Planner.fullJourneySeats(vacancies, bi, di)
-                    .sortedWith(compareBy({ if (it.cls == home) 0 else 1 }, { it.cls }, { it.coachPosition }, { it.coach }, { it.berthNo })),
+                fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
                 partialSeats = Planner.partialSeats(vacancies, bi, di),
                 plans = Planner.planOptions(vacancies, bi, di, home),
                 fetchedAt = now,

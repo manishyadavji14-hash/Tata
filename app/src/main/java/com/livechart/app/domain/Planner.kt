@@ -43,7 +43,35 @@ enum class PlanKind(val title: String, val subtitle: String) {
 
 data class PlanOption(val kind: PlanKind, val label: String, val plan: Plan)
 
+/** Class order used by the official IRCTC chart page (highest class first). */
+private val CLASS_ORDER = listOf("EA", "1A", "EC", "2A", "FC", "3A", "3E", "CC", "SL", "2S", "VS", "EV", "VC")
+
+fun classRank(cls: String): Int = CLASS_ORDER.indexOf(cls.uppercase()).let { if (it < 0) 99 else it }
+
+/** Natural coach order: S1, S2, ... S10 (not S1, S10, S2); B1 before B2; prefix first. */
+val CoachOrder: Comparator<String> = Comparator { a, b ->
+    val re = Regex("""^([A-Za-z]*)(\d*)(.*)$""")
+    val ma = re.find(a.uppercase())!!.groupValues
+    val mb = re.find(b.uppercase())!!.groupValues
+    compareValuesBy(ma, mb, { it[1] }, { it[2].toIntOrNull() ?: Int.MAX_VALUE }, { it[3] })
+}
+
 object Planner {
+
+    /**
+     * IRCTC's vacantBerth reply may contain coaches of other classes. Each row is
+     * re-tagged with the class its coach has in the train composition, then exact
+     * duplicates (same coach, berth and segment fetched under two classes) are dropped.
+     */
+    fun normalizeRows(rows: List<VacantRow>, coachClass: Map<String, String>): List<VacantRow> =
+        rows.map { r -> coachClass[r.coach]?.let { if (it != r.cls) r.copy(cls = it) else r } ?: r }
+            .distinctBy { listOf(it.coach, it.cls, it.berthNo, it.from, it.to) }
+
+    /** Sort order for seat lists: passenger's class first, then class rank, coach, berth. */
+    fun seatOrder(homeClass: String?): Comparator<Vacancy> =
+        compareBy<Vacancy>({ if (it.cls == homeClass) 0 else 1 }, { classRank(it.cls) })
+            .thenBy(CoachOrder) { it.coach }
+            .thenBy { it.berthNo }
 
     private const val LEG = 100          // every extra seat change
     private const val COACH_CHANGE = 25  // walking to another coach
@@ -178,14 +206,20 @@ object Planner {
         // 1) Same coach: best plan inside each coach, keep the top 3.
         vacancies.groupBy { it.cls to it.coach }
             .mapNotNull { (k, list) -> bestPlan(list, b, d, homeClass)?.let { Triple(k, it, list) } }
-            .sortedWith(compareBy({ it.second.cost }, { if (it.first.first == homeClass) 0 else 1 }))
+            .sortedWith(
+                compareBy<Triple<Pair<String, String>, Plan, List<Vacancy>>>(
+                    { if (homeClass != null && it.first.first != homeClass) 1 else 0 },
+                    { if (it.second.coversWholeJourney) 0 else 1 },
+                    { it.second.cost },
+                ).thenBy(CoachOrder) { it.first.second }
+            )
             .take(3)
             .forEach { (k, plan, _) -> add(PlanKind.SameCoach, "Coach ${k.second} (${k.first})", plan) }
 
         // 2) Same class: best plan per class, own class first.
         vacancies.groupBy { it.cls }
             .mapNotNull { (cls, list) -> bestPlan(list, b, d, cls)?.let { cls to it } }
-            .sortedWith(compareBy({ if (it.first == homeClass) 0 else 1 }, { it.second.cost }))
+            .sortedWith(compareBy({ if (it.first == homeClass) 0 else 1 }, { if (it.second.coversWholeJourney) 0 else 1 }, { it.second.cost }, { classRank(it.first) }))
             .forEach { (cls, plan) -> add(PlanKind.SameClass, "$cls class", plan) }
 
         // 3) Any class: one plan across everything.

@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.livechart.app.domain.Planner
+import com.livechart.app.domain.CoachOrder
+import com.livechart.app.domain.classRank
 import com.livechart.app.domain.Vacancy
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -62,6 +64,7 @@ import java.util.Locale
 fun ResultScreen(vm: AppViewModel, r: ChartResult) {
     BackHandler { vm.clearResult() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val coachSort = rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     val b = r.boardIdx
     val d = r.destIdx
 
@@ -109,7 +112,7 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult) {
                     0 -> planTab(vm, r)
                     1 -> fullSeatsTab(r)
                     2 -> deboardingTab(r)
-                    3 -> coachesTab(r)
+                    3 -> coachesTab(r, coachSort)
                     else -> chartsTab(vm, r)
                 }
             }
@@ -156,7 +159,7 @@ private fun Stat(value: String, label: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 private fun LazyListScope.planTab(vm: AppViewModel, r: ChartResult) {
-    val classes = r.composition.coaches.map { it.cls }.distinct()
+    val classes = r.composition.coaches.map { it.cls }.distinct().sortedBy { classRank(it) }
     item {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(t("Your ticket class"), style = MaterialTheme.typography.labelLarge)
@@ -206,7 +209,9 @@ private fun LazyListScope.fullSeatsTab(r: ChartResult) {
         item { EmptyNote(t("No single berth is free for your whole stretch. See the Plan tab for seat-change plans.")) }
     } else {
         item { SectionTitle(t("Free for your whole journey") + " (${r.fullSeats.size})") }
-        r.fullSeats.groupBy { it.cls }.forEach { (cls, list) ->
+        r.fullSeats.groupBy { it.cls }.entries
+            .sortedWith(compareBy({ if (it.key == r.homeClass) 0 else 1 }, { classRank(it.key) }))
+            .forEach { (cls, list) ->
             item(key = "full-$cls") {
                 SeatGroupCard("$cls · ${className(cls)}", list, r)
             }
@@ -214,7 +219,9 @@ private fun LazyListScope.fullSeatsTab(r: ChartResult) {
     }
     if (r.partialSeats.isNotEmpty()) {
         item { SectionTitle(t("Free for part of your journey") + " (${r.partialSeats.size})") }
-        r.partialSeats.groupBy { it.cls }.forEach { (cls, list) ->
+        r.partialSeats.groupBy { it.cls }.entries
+            .sortedWith(compareBy({ if (it.key == r.homeClass) 0 else 1 }, { classRank(it.key) }))
+            .forEach { (cls, list) ->
             item(key = "part-$cls") {
                 SeatGroupCard("$cls · ${className(cls)}", list, r, startCollapsed = true)
             }
@@ -233,7 +240,7 @@ private fun SeatGroupCard(title: String, seats: List<Vacancy>, r: ChartResult, s
             }
             AnimatedVisibility(open) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    seats.sortedWith(compareBy({ it.coachPosition }, { it.coach }, { it.berthNo })).forEach { SeatRow(it, r) }
+                    seats.sortedWith(compareBy(CoachOrder) { v: Vacancy -> v.coach }.thenBy { it.berthNo }).forEach { SeatRow(it, r) }
                 }
             }
         }
@@ -304,7 +311,7 @@ private fun LazyListScope.deboardingTab(r: ChartResult) {
                     }
                     AnimatedVisibility(open) {
                         Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            list.sortedWith(compareBy({ it.cls }, { it.coachPosition }, { it.coach }, { it.berthNo })).forEach { v ->
+                            list.sortedWith(compareBy<Vacancy>({ if (it.cls == r.homeClass) 0 else 1 }, { classRank(it.cls) }).thenBy(CoachOrder) { it.coach }.thenBy { it.berthNo }).forEach { v ->
                                 Row {
                                     Text("${v.coach} · ${v.berthNo}", fontWeight = FontWeight.Bold, modifier = Modifier.width(90.dp))
                                     Text(berthName(v.berthCode), modifier = Modifier.weight(1f))
@@ -321,7 +328,7 @@ private fun LazyListScope.deboardingTab(r: ChartResult) {
 
 // ------------------------------------------------------------------ Coaches tab
 
-private fun LazyListScope.coachesTab(r: ChartResult) {
+private fun LazyListScope.coachesTab(r: ChartResult, coachSort: androidx.compose.runtime.MutableIntState) {
     item {
         Text(
             "Coaches in order from the engine. Green bars show where each berth is free between ${r.code(r.boardIdx)} and ${r.code(r.destIdx)}.",
@@ -329,7 +336,21 @@ private fun LazyListScope.coachesTab(r: ChartResult) {
         )
     }
     val byCoach = r.vacancies.filter { it.toIdx > r.boardIdx && it.fromIdx < r.destIdx }.groupBy { it.cls to it.coach }
-    val coaches = r.composition.coaches.sortedBy { if (it.positionFromEngine > 0) it.positionFromEngine else Int.MAX_VALUE }
+    fun fullCount(c: com.livechart.app.data.Coach) = byCoach[c.cls to c.name].orEmpty().count { it.fromIdx <= r.boardIdx && it.toIdx >= r.destIdx }
+    val hasPositions = r.composition.coaches.any { it.positionFromEngine > 0 }
+    val natural = compareBy<com.livechart.app.data.Coach>({ if (it.cls == r.homeClass) 0 else 1 }, { classRank(it.cls) }).thenBy(CoachOrder) { it.name }
+    val coaches = when (coachSort.intValue) {
+        1 -> r.composition.coaches.sortedWith(compareByDescending<com.livechart.app.data.Coach> { fullCount(it) }.thenByDescending { byCoach[it.cls to it.name].orEmpty().size }.then(natural))
+        2 -> if (hasPositions) r.composition.coaches.sortedBy { it.positionFromEngine } else r.composition.coaches
+        else -> r.composition.coaches.sortedWith(natural)
+    }
+    item {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("By class", "Most free", "Train order").forEachIndexed { i, label ->
+                androidx.compose.material3.FilterChip(selected = coachSort.intValue == i, onClick = { coachSort.intValue = i }, label = { Text(t(label)) })
+            }
+        }
+    }
     items(coaches, key = { "${it.cls}|${it.name}" }) { c ->
         val seats = byCoach[c.cls to c.name].orEmpty()
         val full = seats.count { it.fromIdx <= r.boardIdx && it.toIdx >= r.destIdx }
