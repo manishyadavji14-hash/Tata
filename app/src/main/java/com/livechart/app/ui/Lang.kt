@@ -230,5 +230,9 @@ By using Livechart you agree that:
         "You are here (GPS)" to "आप यहाँ हैं (GPS)", "At" to "पर",
         "Route to destination" to "गंतव्य तक का रास्ता", "stops left" to "स्टॉप बाकी", "km left" to "km बाकी", "Destination" to "गंतव्य",
         "Tap a stop on the map for its time" to "समय देखने के लिए नक्शे पर स्टॉप टैप करें", "Passed" to "निकल चुकी",
+        "Probably passed (estimated)" to "शायद निकल चुकी (अनुमान)", "Probably passed" to "शायद निकल चुकी", "Run history (past days)" to "पिछले दिनों का रन इतिहास",
+        "Day before yesterday" to "परसों (बीता)", "When did the train start from" to "ट्रेन कब चली थी", "its first station" to "पहले स्टेशन", "Choose from calendar" to "कैलेंडर से चुनें",
+        "Run history" to "रन इतिहास", "delay at each stop, last 7 days" to "हर स्टॉप पर देरी, पिछले 7 दिन", "NTES has no past runs for this train." to "NTES में इस ट्रेन के पिछले रन नहीं हैं।",
+        "Reached" to "पहुँची", "Not started" to "नहीं चली", "Open timeline" to "टाइमलाइन खोलें", "Avg" to "औसत",
     )
 }

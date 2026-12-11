@@ -141,7 +141,8 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         poll?.cancel()
         poll = viewModelScope.launch {
             while (isActive) {
-                delay(60_000)
+                // NTES reports are often late; check every 30 s so new reports show quickly.
+                delay(30_000)
                 load(quiet = true)
             }
         }
@@ -168,6 +169,27 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     }
 
     fun raw() = Ntes.client.lastRaw
+
+    /** Past runs (start date -> status), for the run history comparison. */
+    var history by mutableStateOf<Map<String, LiveStatus?>>(emptyMap())
+        private set
+    var historyLoading by mutableStateOf(false)
+        private set
+
+    fun loadHistory(days: Int = 7) {
+        if (historyLoading) return
+        viewModelScope.launch {
+            historyLoading = true
+            val today = LocalDate.now()
+            val dates = (0 until days).map { NtesClient.date(today.minusDays(it.toLong())) }
+            val out = LinkedHashMap<String, LiveStatus?>()
+            for (d in dates) {
+                out[d] = history[d] ?: runCatching { Ntes.client.liveStatus(trainNo, d) }.getOrNull()
+                history = LinkedHashMap(out)
+            }
+            historyLoading = false
+        }
+    }
 
     override fun onCleared() {
         poll?.cancel()

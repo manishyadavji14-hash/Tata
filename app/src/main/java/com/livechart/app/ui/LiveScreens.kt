@@ -287,6 +287,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     var dateMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var coachAt by remember { mutableStateOf<LiveStop?>(null) }
     var stopAction by remember { mutableStateOf<LiveStop?>(null) }
     val locate = rememberLocationEnabler()
@@ -320,22 +321,11 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                                 Text(if (running) t("Running now") else dateLabel(vm.startDate), style = MaterialTheme.typography.labelLarge)
                             }
                         }
-                        DropdownMenu(expanded = dateMenu, onDismissRequest = { dateMenu = false }) {
-                            vm.instances.forEach { inst ->
-                                DropdownMenuItem(
-                                    text = { Column { Text((if (inst.status == 1) t("Running now") + " · " else "") + t("Started") + " " + inst.startDate); Text(inst.position, style = MaterialTheme.typography.bodySmall, maxLines = 2) } },
-                                    onClick = { dateMenu = false; vm.selectDate(inst.startDate) },
-                                )
-                            }
-                            if (vm.instances.isEmpty()) listOf(0L, 1L, 2L).forEach { d ->
-                                val ds = NtesClient.date(LocalDate.now().minusDays(d))
-                                DropdownMenuItem(text = { Text(dateLabel(ds)) }, onClick = { dateMenu = false; vm.selectDate(ds) })
-                            }
-                        }
                     }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text(if (vm.tracking) t("Stop notification tracking") else t("Track in notification bar")) }, onClick = { menu = false; vm.toggleTracking() })
+                        DropdownMenuItem(text = { Text(t("Run history (past days)")) }, onClick = { menu = false; showHistory = true })
                         DropdownMenuItem(text = { Text(t("Show raw data")) }, onClick = { menu = false; showRaw = true })
                     }
                 },
@@ -367,13 +357,17 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                if (s != null && est != null) Timeline(s, est, vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v }, alarmCodes, Modifier.weight(1f), onStop = { stopAction = it })
-                if (s != null && est != null) SummaryPanel(s, est, vm.updatedAt, vm.loading) { vm.refresh() }
+                val named = remember(vm.route, vm.extraNames) { vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v } }
+                val probably = remember(s, est, named, tick) { if (s != null && est != null) com.livechart.app.data.PassingTimes.probablyPassed(s, est, named) else null }
+                if (s != null && est != null) Timeline(s, est, named, alarmCodes, probably, Modifier.weight(1f), onStop = { stopAction = it })
+                if (s != null && est != null) SummaryPanel(s, est, probably, vm.updatedAt, vm.loading) { vm.refresh() }
             }
         }
     }
 
     if (showRaw) RawDialog(vm.raw()) { showRaw = false }
+    if (dateMenu) RunDateDialog(vm, s?.stops?.firstOrNull()?.name?.toTitle()) { dateMenu = false }
+    if (showHistory) RunHistoryDialog(vm, route.trainNo) { showHistory = false }
     coachAt?.let { st ->
         CoachLayoutDialog(
             "${route.trainNo} - ${vm.trainName} · ${st.code}",
@@ -510,7 +504,7 @@ private sealed interface Row_ {
 }
 
 @Composable
-private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, route: Map<Int, Pair<String, String>>, alarmCodes: Set<String>, modifier: Modifier, onStop: (LiveStop) -> Unit) {
+private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, route: Map<Int, Pair<String, String>>, alarmCodes: Set<String>, probably: Triple<Int, String, String>?, modifier: Modifier, onStop: (LiveStop) -> Unit) {
     val pos = est.position
     val expanded = remember { mutableStateOf(setOf<Int>()) }
     val rows = remember(s, route, expanded.value, pos) {
@@ -540,10 +534,10 @@ private fun Timeline(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, ro
         items(rows.size) { k ->
             when (val r = rows[k]) {
                 is Row_.Halt -> HaltRow(s, r.idx, pos, s.stops[r.idx].code in alarmCodes, est.gps, onStop)
-                is Row_.Passing -> PassingRow(s, r, pos, r.idx in expanded.value) {
+                is Row_.Passing -> PassingRow(s, r, pos, probably, r.idx in expanded.value) {
                     expanded.value = if (r.idx in expanded.value) expanded.value - r.idx else expanded.value + r.idx
                 }
-                is Row_.Marker -> MarkerRow(s, est)
+                is Row_.Marker -> MarkerRow(s, est, probably)
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -641,7 +635,7 @@ private fun HaltRow(s: LiveStatus, i: Int, pos: TrainPosition?, hasAlarm: Boolea
 }
 
 @Composable
-private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open: Boolean, onToggle: () -> Unit) {
+private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, probably: Triple<Int, String, String>?, open: Boolean, onToggle: () -> Unit) {
     val passedSeg = pos != null && !pos.notStarted && (r.idx < pos.anchorIdx || (r.idx == pos.anchorIdx && !pos.atStation))
     Column {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
@@ -667,16 +661,30 @@ private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open
                 if (r.stations.isEmpty()) {
                     Text(t("Names of passing stations are not available for this train."), Modifier.padding(start = 120.dp, top = 8.dp, bottom = 8.dp, end = 10.dp), style = MaterialTheme.typography.bodySmall)
                 }
-                r.stations.forEach { (sr, code, nm) ->
-                    val passedHere = pos != null && !pos.notStarted && (sr <= s.lastStationSr)
-                    val trainHere = code.equals(s.lastStation, true)
+                val times = remember(s, r) { com.livechart.app.data.PassingTimes.times(s, r.idx, r.stations) }
+                val onSeg = pos != null && !pos.notStarted && pos.anchorIdx == r.idx && !pos.atStation
+                r.stations.forEachIndexed { k, (sr, code, nm) ->
+                    val tm = times.getOrNull(k)
+                    val reportedPassed = pos != null && !pos.notStarted && (sr <= s.lastStationSr || r.idx < pos.anchorIdx)
+                    val timePassed = onSeg && probably != null && sr <= probably.first
+                    val passedHere = reportedPassed || timePassed
+                    val trainHere = if (probably != null) code == probably.second else code.equals(s.lastStation, true)
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 10.dp, end = 10.dp)) {
-                        Spacer(Modifier.width(70.dp))
-                        Rail(passedHere, passedHere && !trainHere, showTop = true, showBottom = true) {
-                            if (trainHere) TrainDot() else Box(Modifier.size(8.dp).background(if (passedHere) RailBlue else RailGrey, CircleShape))
+                        Column(Modifier.width(70.dp).padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
+                            tm?.scheduled?.let { Text("~" + fmtT(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            val late = tm?.scheduled != null && tm.expected != null && java.time.Duration.between(tm.scheduled, tm.expected).toMinutes() > 2
+                            tm?.expected?.takeIf { e -> tm.scheduled == null || e != tm.scheduled }?.let {
+                                Text("~" + fmtT(it), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (late) LateRed else VacantGreen)
+                            }
                         }
-                        Text(if (nm == code) "${t("Station")} $code" else nm.toTitle(), Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Box(Modifier.padding(top = 12.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                        Rail(passedHere, passedHere && !trainHere, showTop = true, showBottom = true) {
+                            if (trainHere && (onSeg || r.idx == pos?.anchorIdx)) TrainDot() else Box(Modifier.size(8.dp).background(if (passedHere) RailBlue else RailGrey, CircleShape))
+                        }
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(if (nm == code) "${t("Station")} $code" else nm.toTitle(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (trainHere && timePassed) Text(t("Probably passed (estimated)"), style = MaterialTheme.typography.labelSmall, color = RailBlue)
+                        }
+                        Box(Modifier.padding(top = 10.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
                             Text(code, style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -686,8 +694,10 @@ private fun PassingRow(s: LiveStatus, r: Row_.Passing, pos: TrainPosition?, open
     }
 }
 
+private fun fmtT(d: java.time.LocalDateTime) = d.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
+
 @Composable
-private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
+private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, probably: Triple<Int, String, String>?) {
     val pos = est.position ?: return
     val next = pos.nextIdx?.let { s.stops[it] }
     val lastName = (com.livechart.app.data.StationDb.name(s.lastStation) ?: s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }).toTitle()
@@ -702,6 +712,7 @@ private fun MarkerRow(s: LiveStatus, est: com.livechart.app.data.LiveEstimate) {
                 } else {
                     val verb = if (s.lastEvent.equals("AR", true) && !pos.estimated) t("Arrived at") else t("Departed from")
                     Text("$verb $lastName$reported", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    if (probably != null) Text("≈ ${t("Probably passed")} ${probably.third.toTitle()}", color = Color(0xFF90CAF9), style = MaterialTheme.typography.bodySmall)
                 }
                 if (next != null) {
                     val eta = est.nextEta?.let { " · ETA " + (if (est.nextEtaEstimated) "~" else "") + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: ""
@@ -776,7 +787,7 @@ private fun String.toTitle(): String =
 // ------------------------------------------------------------------ Bottom summary panel
 
 @Composable
-private fun SummaryPanel(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, updatedAt: Long, loading: Boolean, onRefresh: () -> Unit) {
+private fun SummaryPanel(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, probably: Triple<Int, String, String>?, updatedAt: Long, loading: Boolean, onRefresh: () -> Unit) {
     val pos = est.position
     var open by rememberSaveable { mutableStateOf(false) }
     val next = pos?.nextIdx?.let { s.stops[it] }
@@ -788,6 +799,8 @@ private fun SummaryPanel(s: LiveStatus, est: com.livechart.app.data.LiveEstimate
         est.gps && pos?.atStation == true -> "📍 ${t("At")} ${s.stops[pos.anchorIdx].name.toTitle()} (GPS)"
         est.gps -> "📍 " + (est.kmToNextNow?.let { k -> next?.let { "$k km ${t("to")} ${it.name.toTitle()}" } } ?: t("You are here (GPS)"))
         pos?.atStation == true && pos.estimated -> "${t("Probably at")} ${s.stops[pos.anchorIdx].name.toTitle()}"
+        probably != null -> "≈ ${t("Probably passed")} ${probably.third.toTitle()}" +
+            (est.kmToNextNow?.let { k -> next?.let { " · ~$k km ${t("to")} ${it.name.toTitle()}" } } ?: "")
         pos?.atStation == true -> "${t("Arrived at")} ${s.lastStationName.ifEmpty { s.stops[pos.anchorIdx].name }.toTitle()}"
         else -> "${t("Departed from")} ${s.lastStationName.ifEmpty { s.lastStation }.toTitle()}" +
             (est.kmToNextNow?.let { k -> next?.let { " · " + (if (pos?.estimated == true) "~" else "") + "$k km ${t("to")} ${it.name.toTitle()}" } } ?: "")
