@@ -164,13 +164,33 @@ class IrctcClient(context: Context) {
 
     // ---------------------------------------------------------------- schedule
 
-    suspend fun schedule(trainNo: String): Schedule {
-        val text = send(
-            "GET",
-            "/eticketing/protected/mapps1/trnscheduleenquiry/$trainNo",
-            mapOf("greq" to System.currentTimeMillis().toString(), "bmirak" to "webbm"),
-            null,
-        )
+    private val scheduleDir = File(appContext.filesDir, "schedules").apply { mkdirs() }
+
+    /**
+     * Train route. Cached on the phone for 3 days (routes rarely change), and the
+     * cached copy is used if IRCTC fails, so repeated searches are fast.
+     */
+    suspend fun schedule(trainNo: String, force: Boolean = false): Schedule {
+        val f = File(scheduleDir, "$trainNo.json")
+        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 3L * 24 * 3600 * 1000
+        if (!force && fresh) runCatching { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
+        val text = try {
+            send(
+                "GET",
+                "/eticketing/protected/mapps1/trnscheduleenquiry/$trainNo",
+                mapOf("greq" to System.currentTimeMillis().toString(), "bmirak" to "webbm"),
+                null,
+            )
+        } catch (e: IrctcException) {
+            if (f.exists()) return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() })
+            throw e
+        }
+        val s = parseSchedule(trainNo, text)
+        withContext(Dispatchers.IO) { runCatching { f.writeText(text) } }
+        return s
+    }
+
+    private fun parseSchedule(trainNo: String, text: String): Schedule {
         val obj = parseObject(text, "train route")
         val arr = obj.optJSONArray("stationList") ?: JSONArray()
         val stations = (0 until arr.length()).mapNotNull { i ->
@@ -186,7 +206,10 @@ class IrctcClient(context: Context) {
             )
         }
         if (stations.size < 2) throw IrctcException("No route found for train $trainNo.")
-        return Schedule(trainNo, obj.optString("trainName").trim(), stations)
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").map { d ->
+            obj.optString("trainRunsOn$d").trim().let { it.equals("Y", true) || it == "1" || it.equals("true", true) }
+        }
+        return Schedule(trainNo, obj.optString("trainName").trim(), stations, days.takeIf { it.any { b -> b } })
     }
 
     // ---------------------------------------------------------------- chart

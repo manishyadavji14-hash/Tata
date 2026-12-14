@@ -16,6 +16,15 @@ Android app that reads the public IRCTC reservation chart after it is prepared, 
 - **Coaches:** coaches in order from the engine, each berth drawn as a bar across your stretch.
 - **Charts:** pick Chart 1 or Chart 2. Every refresh is saved on the phone, and each snapshot shows which berths became free or got filled since the previous one. Auto-refresh every 5 minutes while the app is open.
 
+## 4.0
+
+- **Complete charts.** Every coach's full chart (IRCTC coachComposition) is read and merged with the class vacancy lists. Berths held under quotas such as TTE only appear in the full chart, and the class lists alone missed them. Seat counts now include total, vacant, partial, booked and unknown, and every free segment shows its quota.
+- **Running days.** Train routes are cached on the phone and include the days each train runs. Trains between, all-trains search and the assistant skip trains that don't run on the chosen date.
+- **Chart window.** All-trains search only checks trains whose chart is out (Railway Board rule, Dec 2025) and that haven't left your station.
+- **New results screen.** Overview, Paths and All Seats tabs, a chart status card (first or second chart), and berth cards showing route coverage and quota.
+- **One search box** for a train, route, station or PNR. Home has a journey planner and a shorter services grid.
+- **Assistant.** Timetable and live-status cards, dates ("tomorrow", "20 dec", "kal"), follow-up questions, voice input, read-aloud and saved chat history. It works with your own API key or the offline model.
+
 ## Added in 2.0
 
 - **Home:** trains between two stations (with swap), live station search, a services grid, "Chart coming up" for recent searches with an **Alert me** button, and search history.

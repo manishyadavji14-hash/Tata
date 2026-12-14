@@ -38,6 +38,28 @@ object AiMemory {
         p(ctx).edit().putString("multi", sb.toString().take(2500)).apply()
     }
 
+    fun saveTimetable(ctx: Context, t: com.livechart.app.ui.AiCard.Timetable) {
+        val sb = StringBuilder("Timetable ${t.from} (${t.fromName}) to ${t.to} (${t.toName}) for ${t.date}:\n")
+        t.rows.forEach { r ->
+            sb.append("- ${r.no} ${r.name} dep ${r.dep} arr ${r.arr}" + (if (r.runs == false) " (does NOT run that day; runs ${r.runsText})" else if (r.runsText.isNotEmpty()) " (runs ${r.runsText})" else "") + (r.chart?.let { "; $it" } ?: "") + "\n")
+        }
+        p(ctx).edit().putString("timetable", sb.toString().take(2500)).apply()
+    }
+
+    fun timetable(ctx: Context): String? = p(ctx).getString("timetable", null)
+
+    /** Chat history (last 60 messages) kept on the phone. */
+    fun saveChat(ctx: Context, items: List<Triple<Boolean, String, String>>) {
+        val a = org.json.JSONArray()
+        items.takeLast(60).forEach { (u, t, s) -> a.put(org.json.JSONObject().put("u", u).put("t", t).put("s", s)) }
+        p(ctx).edit().putString("chat", a.toString()).apply()
+    }
+
+    fun loadChat(ctx: Context): List<Triple<Boolean, String, String>> = runCatching {
+        val a = org.json.JSONArray(p(ctx).getString("chat", "[]"))
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { Triple(it.getBoolean("u"), it.getString("t"), it.optString("s")) } }
+    }.getOrDefault(emptyList())
+
     fun chart(ctx: Context): String? = p(ctx).getString("chart", null)
     fun multi(ctx: Context): String? = p(ctx).getString("multi", null)
 

@@ -1,0 +1,365 @@
+package com.livechart.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.livechart.app.data.Coach
+import com.livechart.app.data.CoachBerth
+import com.livechart.app.domain.CoachOrder
+import com.livechart.app.domain.Vacancy
+import com.livechart.app.domain.classRank
+
+/** One berth on the user's stretch, from the full coach chart and/or the vacancy lists. */
+data class BerthRow(
+    val cls: String,
+    val coach: String,
+    val no: Int,
+    val code: String,
+    val cabin: String?,
+    val state: BerthState,
+    /** Segments clipped to the stretch: (fromIdx, toIdx, free, quota). */
+    val coverage: List<CoverageSeg>,
+)
+
+data class CoverageSeg(val from: Int, val to: Int, val free: Boolean?, val quota: String)
+
+object BerthRows {
+    private fun rank(s: BerthState) = when (s) { BerthState.FullFree -> 3; BerthState.PartFree -> 2; BerthState.Booked -> 1; BerthState.Unknown -> 0 }
+
+    /**
+     * Every berth of every coach. Coaches whose full chart loaded list all their berths;
+     * other coaches list only berths from the vacancy lists. When the two sources
+     * disagree, the freer state wins (both come from IRCTC; vacancy lists can be newer).
+     */
+    fun build(r: ChartResult, charts: Map<String, List<CoachBerth>>): List<BerthRow> {
+        val b = r.boardIdx; val d = r.destIdx
+        val idx = ChartEngine.stationIndex(r.schedule)
+        val vac = r.vacancies.groupBy { Triple(it.cls, it.coach, it.berthNo) }
+        val out = HashMap<Triple<String, String, Int>, BerthRow>()
+        charts.forEach { (key, berths) ->
+            val (cls, coach) = key.split("|").let { it[0] to it[1] }
+            berths.forEach { cb ->
+                val segs = cb.segments.mapNotNull { s ->
+                    val f = idx[s.from] ?: return@mapNotNull null; val t = idx[s.to] ?: return@mapNotNull null
+                    val ff = maxOf(f, b); val tt = minOf(t, d)
+                    if (tt <= ff) null else CoverageSeg(ff, tt, !s.occupied, s.quota)
+                }.sortedBy { it.from }
+                out[Triple(cls, coach, cb.berthNo)] = BerthRow(cls, coach, cb.berthNo, cb.code, cb.cabin, chartState(cb, idx, b, d), fill(segs, b, d))
+            }
+        }
+        vac.forEach { (k, list) ->
+            val st = vacancyState(list, b, d)
+            val segs = list.filter { it.toIdx > b && it.fromIdx < d }.map { CoverageSeg(maxOf(it.fromIdx, b), minOf(it.toIdx, d), true, it.quota) }.sortedBy { it.from }
+            val cur = out[k]
+            if (cur == null || rank(st) > rank(cur.state)) {
+                out[k] = BerthRow(k.first, k.second, k.third, list.first().berthCode.ifEmpty { cur?.code.orEmpty() }, cur?.cabin, st,
+                    if (cur != null && cur.coverage.isNotEmpty()) mergeFree(cur.coverage, segs, b, d) else fill(segs, b, d))
+            }
+        }
+        return out.values.toList()
+    }
+
+    /** Adds "no data" gaps so the coverage always spans the whole stretch. */
+    private fun fill(segs: List<CoverageSeg>, b: Int, d: Int): List<CoverageSeg> {
+        val res = ArrayList<CoverageSeg>()
+        var pos = b
+        segs.sortedBy { it.from }.forEach { s ->
+            if (s.from > pos) res += CoverageSeg(pos, s.from, null, "")
+            if (s.to > pos) { res += s.copy(from = maxOf(s.from, pos)); pos = s.to }
+        }
+        if (pos < d) res += CoverageSeg(pos, d, null, "")
+        return res
+    }
+
+    private fun mergeFree(base: List<CoverageSeg>, free: List<CoverageSeg>, b: Int, d: Int): List<CoverageSeg> {
+        val res = ArrayList<CoverageSeg>()
+        base.forEach { s ->
+            val isFree = free.any { it.from <= s.from && it.to >= s.to }
+            res += if (isFree && s.free != true) s.copy(free = true) else s
+        }
+        return fill(res, b, d)
+    }
+}
+
+// ------------------------------------------------------------------ chart status
+
+@Composable
+fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
+    val c = r.composition
+    val latest = if (c.chartTwoDate != null) 2 else 1
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChartPill("${t("Chart 1")} · ${hhmm(c.chartOneDate)}", r.chartType == 1, c.chartOneDate != null) { vm.selectChart(1) }
+                ChartPill("${t("Chart 2")} · " + (c.chartTwoDate?.let { hhmm(it) } ?: t("not yet")), r.chartType == 2, c.chartTwoDate != null) { vm.selectChart(2) }
+            }
+            IconButton(onClick = onInfo) { Icon(Icons.Default.Info, t("About charts")) }
+        }
+        val (msg, col) = when {
+            r.chartType == 2 -> t("Verified against the second chart, made about 30 minutes before departure.") to FreeTint
+            c.chartTwoDate == null -> t("Second chart is not prepared yet (usually about 30 minutes before departure). These results are from the first chart; berths can still change.") to PartTint
+            else -> t("You chose the first chart. The second chart is newer; switch to it for the latest berths.") to PartTint
+        }
+        Text(msg, style = MaterialTheme.typography.bodySmall, color = col)
+        Text(
+            "${t("Charted at")} ${c.remote}" + (c.nextRemote?.let { " · ${t("next chart at")} $it" } ?: "") + " · " +
+                (if (r.coachCharts.isNotEmpty()) "${r.coachCharts.size} ${t("coach charts read")}" else t("class lists only")) +
+                " · ${t("checked")} " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(r.fetchedAt)),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val missing = r.failedClasses.map { it } + r.failedCoaches.map { it.substringAfter("|") }
+        if (missing.isNotEmpty()) Surface(color = BookedTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, null, tint = BookedTint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("${t("Not loaded after 3 tries")}: ${missing.joinToString()}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = BookedTint, maxLines = 2)
+                TextButton(onClick = { vm.retryFailed() }, enabled = !vm.loading) { Text(t("Retry these")) }
+            }
+        }
+    }
+}
+
+private fun hhmm(s: String?) = s?.let { Regex("""(\d{2}):(\d{2})""").find(it)?.let { m -> com.livechart.app.data.TimeUtil.hhmmTo12h(m.value) } } ?: "--"
+
+@Composable
+private fun ChartPill(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp),
+        color = if (selected) FreeTint.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) FreeTint else MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (selected) Icons.Default.CheckCircle else Icons.Default.Description, null, Modifier.size(16.dp), tint = if (selected) FreeTint else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline)
+        }
+    }
+}
+
+/** Three big pill tabs like a segmented control. */
+@Composable
+fun PillTabs(selected: Int, items: List<Triple<String, androidx.compose.ui.graphics.vector.ImageVector, Int?>>, onSelect: (Int) -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(4.dp)) {
+            items.forEachIndexed { i, (label, icon, badge) ->
+                val on = i == selected
+                Surface(onClick = { onSelect(i) }, shape = RoundedCornerShape(14.dp), color = if (on) MaterialTheme.colorScheme.inverseSurface else Color.Transparent, modifier = Modifier.weight(1f)) {
+                    Row(Modifier.padding(vertical = 10.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        val c = if (on) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                        Icon(icon, null, Modifier.size(16.dp), tint = c)
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, color = c, style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (badge != null) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(Modifier.background(if (on) FreeTint else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                                Text("$badge", style = MaterialTheme.typography.labelSmall, color = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ All seats (v2)
+
+enum class SeatView { Vacant, All, Booked, Unknown }
+
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.allSeatsV2(
+    vm: AppViewModel,
+    r: ChartResult,
+    rows: List<BerthRow>,
+    rake: List<RakeCoach>,
+    rakeCoaches: List<Coach>,
+    selected: Int?,
+    select: (Int?) -> Unit,
+    cls: String?,
+    setCls: (String?) -> Unit,
+    view: SeatView,
+    setView: (SeatView) -> Unit,
+    layout: Boolean,
+    setLayout: (Boolean) -> Unit,
+    onBerth: (BerthRow) -> Unit,
+) {
+    val coach = selected?.let { rakeCoaches.getOrNull(it) }
+    val scope = rows.filter { (coach == null || (it.coach == coach.name && it.cls == coach.cls)) && (cls == null || it.cls == cls) }
+    val counts = BerthState.entries.associateWith { s -> scope.count { it.state == s } }
+    val classes = rows.map { it.cls }.distinct().sortedWith(compareBy({ if (it == r.homeClass) 0 else 1 }, { classRank(it) }))
+    item {
+        SectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("Coaches"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (selected != null) FilledTonalButton(onClick = { select(null) }) { Text(t("All coaches")) }
+            }
+            TrainRake(rake, selected, badge = { c -> rows.count { it.coach == c.label && it.cls == c.cls && (it.state == BerthState.FullFree) } }, onSelect = select)
+            Surface(color = PartTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = PartTint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t("This is not the real coach position. Check the coach position at the station."), style = MaterialTheme.typography.labelSmall, color = PartTint)
+                }
+            }
+        }
+    }
+    item {
+        SectionCard {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatChip("${scope.size}", t("Total"), Indigo, view == SeatView.All) { setView(SeatView.All) }
+                StatChip("${counts[BerthState.FullFree]}", t("Vacant"), FreeTint, view == SeatView.Vacant) { setView(SeatView.Vacant) }
+                StatChip("${counts[BerthState.PartFree]}", t("Partial"), PartTint, view == SeatView.Vacant) { setView(SeatView.Vacant) }
+                StatChip("${counts[BerthState.Booked]}", t("Booked"), BookedTint, view == SeatView.Booked) { setView(SeatView.Booked) }
+                StatChip("${counts[BerthState.Unknown]}", t("Unknown"), UnknownTint, view == SeatView.Unknown) { setView(SeatView.Unknown) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = cls == null, onClick = { setCls(null) }, label = { Text(t("All classes")) })
+                classes.forEach { c -> FilterChip(selected = cls == c, onClick = { setCls(c) }, label = { Text(c) }) }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("Vacant only"), fontWeight = FontWeight.SemiBold)
+                    Text("${t("Free for all or part of")} ${r.code(r.boardIdx)} → ${r.code(r.destIdx)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = view == SeatView.Vacant, onCheckedChange = { setView(if (it) SeatView.Vacant else SeatView.All) })
+            }
+            if (coach != null) {
+                Spacer(Modifier.height(6.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(selected = layout, onClick = { setLayout(true) }, shape = SegmentedButtonDefaults.itemShape(0, 2), icon = { Icon(Icons.Default.GridView, null, Modifier.size(16.dp)) }) { Text(t("Layout")) }
+                    SegmentedButton(selected = !layout, onClick = { setLayout(false) }, shape = SegmentedButtonDefaults.itemShape(1, 2), icon = { Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(16.dp)) }) { Text(t("List")) }
+                }
+            }
+            if (r.coachCharts.isEmpty()) Text(t("Full coach charts did not load, so booked berths are not known. Tap Retry above."), style = MaterialTheme.typography.labelSmall, color = PartTint)
+        }
+    }
+    val shown = scope.filter {
+        when (view) {
+            SeatView.Vacant -> it.state == BerthState.FullFree || it.state == BerthState.PartFree
+            SeatView.All -> true
+            SeatView.Booked -> it.state == BerthState.Booked
+            SeatView.Unknown -> it.state == BerthState.Unknown
+        }
+    }.sortedWith(
+        compareBy<BerthRow>({ when (it.state) { BerthState.FullFree -> 0; BerthState.PartFree -> 1; BerthState.Booked -> 2; else -> 3 } },
+            { if (it.cls == r.homeClass) 0 else 1 }, { classRank(it.cls) }).thenBy(CoachOrder) { it.coach }.thenBy { it.no },
+    )
+    if (coach != null && layout) {
+        val states = shown.associate { it.no to it.state }
+        val bayList = bays(coach.cls, scope.maxOfOrNull { it.no } ?: 0)
+        item {
+            Surface(color = Color(0xFF1E1F24), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${coach.name} · ${className(coach.cls)}", color = Color.White, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DarkLegend(FreeTint, t("Vacant")); DarkLegend(PartTint, t("Partial")); DarkLegend(Color(0xFF5B2C33), t("Booked"))
+                    }
+                    if (bayList == null) Text(t("No berth layout for this coach (unreserved, luggage or engine)."), color = Color.White)
+                    bayList?.forEach { bay -> BayView(bay, states) { no -> scope.firstOrNull { it.no == no }?.let(onBerth) } }
+                }
+            }
+        }
+        return
+    }
+    item { Text(if (view == SeatView.Vacant) t("VACANT SEATS") else t("ALL SEATS"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (shown.isEmpty()) item { SectionCard { Text(if (view == SeatView.Vacant) t("No vacant berth on your stretch in this selection.") else t("No berths match this filter.")) } }
+    items(shown.take(300), key = { "b-${it.cls}-${it.coach}-${it.no}" }) { row -> BerthCoverageCard(r, row) { onBerth(row) } }
+    if (shown.size > 300) item { Text("+${shown.size - 300} ${t("more. Use the filters to narrow down.")}", style = MaterialTheme.typography.labelSmall) }
+}
+
+@Composable
+private fun DarkLegend(c: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).background(c, RoundedCornerShape(3.dp))); Spacer(Modifier.width(5.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White)
+    }
+}
+
+@Composable
+fun StatChip(value: String, label: String, color: Color, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = color.copy(alpha = if (selected) 0.22f else 0.10f),
+        border = BorderStroke(if (selected) 2.dp else 0.dp, if (selected) color else Color.Transparent)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(value, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            Text(label, color = color, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+/** Berth card with route coverage: station → status (and quota) → station, like a mini timeline. */
+@Composable
+fun BerthCoverageCard(r: ChartResult, row: BerthRow, onClick: () -> Unit) {
+    SectionCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).background(stateColor(row.state).copy(alpha = 0.16f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                Text(berthLetter(row.code), color = stateColor(row.state), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${t("Berth")} ${row.no}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    if (row.cabin != null) { Spacer(Modifier.width(6.dp)); Pill("${t("Cabin")} ${row.cabin}", Indigo) }
+                }
+                Text("${t("Coach")} ${row.coach} · ${className(row.cls)} · ${t(berthName(row.code))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Pill(stateLabel(row.state), stateColor(row.state))
+        }
+        if (row.coverage.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Text(t("ROUTE COVERAGE"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    row.coverage.forEachIndexed { i, seg ->
+                        if (i == 0) StationLine(r, seg.from)
+                        val col = when (seg.free) { true -> FreeTint; false -> BookedTint; null -> UnknownTint }
+                        Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.padding(start = 4.dp).width(3.dp).fillMaxHeight().background(col, RoundedCornerShape(2.dp)))
+                            Spacer(Modifier.width(14.dp))
+                            Pill(when (seg.free) { true -> "✓ " + t("Vacant"); false -> t("Booked"); null -> t("No data") }, col)
+                            if (seg.quota.isNotEmpty()) { Spacer(Modifier.width(6.dp)); Pill(seg.quota, MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        StationLine(r, seg.to)
+                    }
+                    if (row.coverage.any { it.free == true && it.quota.equals("TTE", true) }) {
+                        Text(t("TTE quota: held for the TTE to allot on the train. Ask the TTE for it."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StationLine(r: ChartResult, idx: Int) {
+    val st = r.stations[idx]
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(11.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Text(st.name.toTitleCase(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+            Text(st.code, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}

@@ -59,7 +59,8 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var pathClass by rememberSaveable { mutableStateOf<String?>(null) }
     var seatClass by rememberSaveable { mutableStateOf<String?>(null) }
-    var seatFilter by rememberSaveable { mutableStateOf(SeatFilter.All) }
+    var seatView by rememberSaveable { mutableStateOf(SeatView.Vacant) }
+    var menu by remember { mutableStateOf(false) }
     var selectedCoach by rememberSaveable { mutableStateOf<Int?>(null) }
     var layoutView by rememberSaveable { mutableStateOf(true) }
     var detail by remember { mutableStateOf<BerthRef?>(null) }
@@ -84,6 +85,8 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
         Journey.byCoach(r.vacancies, rakeCoaches.map { it.cls to it.name }, rakeCoaches.associate { "${it.cls}|${it.name}" to it.positionFromEngine }, b, d)
     }
     fun openBerth(cls: String, coach: String, no: Int, code: String) { detail = BerthRef(cls, coach, no, code) }
+    val berthRows = remember(r, vm.coachCharts) { BerthRows.build(r, vm.coachCharts) }
+    val vacantCount = remember(berthRows) { berthRows.count { it.state == BerthState.FullFree || it.state == BerthState.PartFree } }
 
     Scaffold(
         topBar = {
@@ -101,6 +104,12 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
                 actions = {
                     FilledTonalButton(onClick = onAsk, contentPadding = PaddingValues(horizontal = 10.dp)) { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Ask AI")) }
                     IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh")) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(t("Deboarding chart")) }, leadingIcon = { Icon(Icons.Default.DirectionsWalk, null) }, onClick = { menu = false; tab = 3 })
+                        DropdownMenuItem(text = { Text(t("Chart history")) }, leadingIcon = { Icon(Icons.Default.History, null) }, onClick = { menu = false; tab = 4 })
+                        DropdownMenuItem(text = { Text(t("Coach layout")) }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { menu = false; layoutFor = 0 })
+                    }
                 },
             )
         },
@@ -111,14 +120,16 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
                 Text(t(vm.loadProgress.retry ?: vm.loadProgress.message), Modifier.padding(horizontal = 14.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
                     color = if (vm.loadProgress.retry != null) PartTint else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            ChartStrip(vm, r) { info = true }
-            TrainAlertBanner(r.composition.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-                TabItem(tab == 0, t("Overview"), Icons.Default.Insights, null) { tab = 0 }
-                TabItem(tab == 1, t("Paths"), Icons.Default.AltRoute, paths.size) { tab = 1 }
-                TabItem(tab == 2, t("All Seats"), Icons.Default.AirlineSeatReclineNormal, touching.size) { tab = 2 }
-                TabItem(tab == 3, t("Deboarding"), Icons.Default.DirectionsWalk, null) { tab = 3 }
-                TabItem(tab == 4, t("History"), Icons.Default.History, r.history.size) { tab = 4 }
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillTabs(
+                    if (tab > 2) -1 else tab,
+                    listOf(
+                        Triple(t("Overview"), Icons.Default.Insights, null),
+                        Triple(t("Paths"), Icons.Default.AltRoute, paths.size),
+                        Triple(t("All Seats"), Icons.Default.AirlineSeatReclineNormal, vacantCount),
+                    ),
+                ) { tab = it }
+                if (tab > 2) AssistChip(onClick = { tab = 0 }, label = { Text(if (tab == 3) t("Deboarding chart") else t("Chart history")) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) })
             }
             LazyColumn(
                 contentPadding = PaddingValues(14.dp),
@@ -126,17 +137,19 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
             ) {
                 vm.error?.let { e -> item { Text(t(e), color = MaterialTheme.colorScheme.error) } }
+                item { TrainAlertBanner(r.composition.trainNo) }
+                if (tab <= 2) item { ChartStatusCard(vm, r) { info = true } }
                 when (tab) {
                     0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake,
                         onPaths = { tab = 1 },
-                        onSeats = { f, cls -> seatFilter = f; seatClass = cls; selectedCoach = null; tab = 2 },
+                        onSeats = { f, cls -> seatView = if (f == SeatFilter.Whole || f == SeatFilter.Part) SeatView.Vacant else SeatView.All; seatClass = cls; selectedCoach = null; tab = 2 },
                         onCoach = { i -> layoutFor = i },
                     )
                     1 -> pathsTab(vm, r, paths, classes, pathClass, { pathClass = it }) { v -> openBerth(v.cls, v.coach, v.berthNo, v.berthCode) }
-                    2 -> allSeats(
-                        vm, r, rake, rakeCoaches, coachCounts, touching, classes, seatClass, { seatClass = it }, seatFilter, { seatFilter = it },
-                        selectedCoach, { selectedCoach = it; seatFilter = SeatFilter.All }, layoutView, { layoutView = it },
-                    ) { cls, coach, no, code -> openBerth(cls, coach, no, code) }
+                    2 -> allSeatsV2(
+                        vm, r, berthRows, rake, rakeCoaches, selectedCoach, { selectedCoach = it }, seatClass, { seatClass = it },
+                        seatView, { seatView = it }, layoutView, { layoutView = it },
+                    ) { row -> openBerth(row.cls, row.coach, row.no, row.code) }
                     3 -> deboarding(r) { v -> openBerth(v.cls, v.coach, v.berthNo, v.berthCode) }
                     else -> history(vm, r)
                 }

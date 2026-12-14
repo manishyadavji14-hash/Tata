@@ -57,8 +57,12 @@ data class TrainSeats(
     val failedClasses: List<String> = emptyList(),
     val percent: Int = 0,
     val window: com.livechart.app.data.ChartWindow.Window? = null,
+    /** Whether the train runs at the boarding station on the chosen date (null = unknown). */
+    val runs: Boolean? = null,
+    val runsText: String = "",
 ) {
     val chartState get() = window?.state ?: com.livechart.app.data.ChartWindow.State.Unknown
+    val notRunning get() = runs == false
 }
 
 class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
@@ -123,15 +127,17 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
                     gate.withPermit {
                         val no = ts.train.number
                         val sch = schedules[no] ?: runCatching { irctc.schedule(no) }.getOrNull()?.also { schedules[no] = it }
-                        val w = sch?.let { sc -> sc.stations.indexOfFirst { it.code == fromCode }.takeIf { it >= 0 }?.let { com.livechart.app.data.ChartWindow.of(sc, it, date) } }
-                        update(no) { it.copy(window = w) }
+                        val bi = sch?.stations?.indexOfFirst { it.code == fromCode } ?: -1
+                        val w = if (sch != null && bi >= 0) com.livechart.app.data.ChartWindow.of(sch, bi, date) else null
+                        val runs = if (sch != null && bi >= 0) sch.runsOnDate(bi, date) else null
+                        update(no) { it.copy(window = w, runs = runs, runsText = sch?.runsText().orEmpty()) }
                     }
                 }
             }
         }
         windowsLoading = false
         // Pre-select only trains whose chart is out and which have not left yet.
-        selected = trains.filter { inWindow(it.train) && it.chartState == com.livechart.app.data.ChartWindow.State.Ready }.map { it.train.number }.toSet()
+        selected = trains.filter { inWindow(it.train) && !it.notRunning && it.chartState == com.livechart.app.data.ChartWindow.State.Ready }.map { it.train.number }.toSet()
     }
 
     fun recompute() {
@@ -156,10 +162,13 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             todo.filter { it.chartState == com.livechart.app.data.ChartWindow.State.NotYet && only.size > 1 }.forEach {
                 update(it.train.number) { s -> s.copy(state = CheckState.NoChart, message = s.window?.label()) }
             }
+            todo.filter { it.notRunning && only.size > 1 }.forEach {
+                update(it.train.number) { s -> s.copy(state = CheckState.Failed, message = "Does not run on this date (${s.runsText})") }
+            }
             todo.forEach { update(it.train.number) { s -> s.copy(state = CheckState.Waiting, message = null) } }
             kotlinx.coroutines.coroutineScope {
                 todo.forEach { ts ->
-                    if (!(ts.chartState == com.livechart.app.data.ChartWindow.State.NotYet && only.size > 1))
+                    if (!((ts.chartState == com.livechart.app.data.ChartWindow.State.NotYet || ts.notRunning) && only.size > 1))
                         launch { gate.withPermit { checkOne(ts.train, f.first, tt.first) } }
                 }
             }
@@ -181,7 +190,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             val b = s.stations.indexOfFirst { it.code == fromCode }
             val d = s.stations.indexOfFirst { it.code == toCode }
             if (b < 0 || d <= b) { update(no) { it.copy(state = CheckState.Failed, message = "Stations not on this train's route") }; return }
-            val read = ChartEngine.read(irctc, no, date, fromCode, 0) { p ->
+            val read = ChartEngine.read(irctc, no, date, fromCode, 0, stretch = Triple(ChartEngine.stationIndex(s), b, d)) { p ->
                 update(no) { it.copy(percent = p.percent, message = p.retry ?: p.message) }
             }
             val (vac, _) = ChartEngine.vacancies(read, s)
@@ -215,6 +224,7 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
     LaunchedEffect(route) {
         if (route.from != null && vm.from == null) vm.from = route.from to (route.fromName ?: route.from)
         if (route.to != null && vm.to == null) vm.to = route.to to (route.toName ?: route.to)
+        route.date?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull()?.let { vm.date = it } }
         if (route.autoCheck && route.from != null && route.to != null) {
             vm.from = route.from to (route.fromName ?: route.from); vm.to = route.to to (route.toName ?: route.to)
             vm.findTrains(autoCheck = true)
@@ -227,6 +237,7 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
 
     val lblReady = t("Chart ready · can be checked now"); val lblNotYet = t("Chart not prepared yet")
     val lblUnknown = t("Chart time unknown"); val lblLeft = t("Already left your station")
+    val lblNotRun = t("Does not run on this date")
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
@@ -309,11 +320,13 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         }
                     }
                 }
+                val running = visible.filterNot { it.notRunning }
                 val groups = listOf(
-                    Triple(lblReady, FreeTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Ready }),
-                    Triple(lblNotYet, PartTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.NotYet }),
-                    Triple(lblUnknown, UnknownTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Unknown }),
-                    Triple(lblLeft, BookedTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Departed }),
+                    Triple(lblReady, FreeTint, running.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Ready }),
+                    Triple(lblNotYet, PartTint, running.filter { it.chartState == com.livechart.app.data.ChartWindow.State.NotYet }),
+                    Triple(lblUnknown, UnknownTint, running.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Unknown }),
+                    Triple(lblLeft, BookedTint, running.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Departed }),
+                    Triple(lblNotRun, UnknownTint, visible.filter { it.notRunning }),
                 )
                 groups.forEach { (title, col, list) ->
                     if (list.isEmpty()) return@forEach
@@ -387,7 +400,11 @@ private fun TrainSeatsCard(vm: AllSeatsViewModel, ts: TrainSeats, onOpen: () -> 
             }
             Pill(label, col, filled = ts.state == CheckState.Done && ts.whole > 0)
         }
-        ts.window?.let { w ->
+        if (ts.runsText.isNotEmpty()) Text(
+            "${t("Runs")}: ${ts.runsText}" + if (ts.notRunning) " · " + t("not on this date") else "",
+            style = MaterialTheme.typography.labelSmall, color = if (ts.notRunning) BookedTint else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!ts.notRunning) ts.window?.let { w ->
             Text(t(w.label()), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                 color = when (w.state) { com.livechart.app.data.ChartWindow.State.Ready -> FreeTint; com.livechart.app.data.ChartWindow.State.NotYet -> PartTint; com.livechart.app.data.ChartWindow.State.Departed -> BookedTint; else -> UnknownTint },
                 modifier = Modifier.padding(top = 4.dp))

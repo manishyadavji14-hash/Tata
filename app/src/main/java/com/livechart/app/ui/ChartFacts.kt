@@ -25,7 +25,14 @@ object ChartFacts {
                 appendLine("Path ${i + 1}: " + p.legs.joinToString(" then ") { "${it.seat.coach}/${it.seat.berthNo} from ${r.code(it.boardIdx)} to ${r.code(it.leaveIdx)}" } +
                     if (p.gaps.isNotEmpty()) " (no seat on " + p.gaps.joinToString { "${r.code(it.fromIdx)}-${r.code(it.toIdx)}" } + ")" else "")
             }
+            if (r.coachCharts.isNotEmpty()) {
+                val states = BerthRows.build(r, r.coachCharts).map { it.state }
+                appendLine("Full chart read for ${r.coachCharts.size} coaches: ${states.size} berths, ${states.count { it == BerthState.Booked }} booked, ${states.count { it == BerthState.Unknown }} unknown on this stretch.")
+                val quotas = whole.filter { it.quota.isNotEmpty() }.groupingBy { it.quota }.eachCount()
+                if (quotas.isNotEmpty()) appendLine("Quota of whole-way free berths: " + quotas.entries.joinToString { "${it.key} ${it.value}" } + " (TTE = held for the TTE to allot).")
+            }
             if (r.failedClasses.isNotEmpty()) appendLine("Classes not loaded: ${r.failedClasses.joinToString()}.")
+            if (r.failedCoaches.isNotEmpty()) appendLine("Coaches not loaded: ${r.failedCoaches.joinToString { it.substringAfter("|") }}.")
         }
     }
 

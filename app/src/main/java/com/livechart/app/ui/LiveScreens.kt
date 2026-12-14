@@ -357,6 +357,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
                 TrainAlertBanner(route.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                if (s != null && est != null) NowCard(s, est, probably = remember(s, est, vm.route, tick) { com.livechart.app.data.PassingTimes.probablyPassed(s, est, vm.route) })
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
@@ -399,6 +400,48 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     }
 
 
+}
+
+/** Top card: where the train is now, delay, and progress from source to destination. */
+@Composable
+private fun NowCard(s: LiveStatus, est: com.livechart.app.data.LiveEstimate, probably: Triple<Int, String, String>?) {
+    val pos = est.position
+    val d = s.delayMin.toIntOrNull()
+    val head = when {
+        s.reachedDestination -> t("Reached destination")
+        pos == null || pos.notStarted -> t("Yet to start from source")
+        est.gps -> "📍 " + t("You are here (GPS)")
+        pos.atStation -> (if (pos.estimated) t("Probably at") else t("Currently at")) + " " + s.stops[pos.anchorIdx].name.toTitle()
+        probably != null -> "≈ ${t("Probably passed")} ${probably.third.toTitle()}"
+        else -> "${t("Departed from")} " + (com.livechart.app.data.StationDb.name(s.lastStation) ?: s.lastStationName.ifEmpty { s.lastStation }).toTitle()
+    }
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(if ((d ?: 0) > 15) LateRed else VacantGreen, CircleShape))
+                Spacer(Modifier.size(8.dp))
+                Text(head, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2)
+                if (d != null) Surface(color = (if (d > 0) LateRed else VacantGreen).copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp)) {
+                    Text(if (d > 0) "${t("Late by")} $d ${t("min")}" else t("On time"), Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = if (d > 0) LateRed else VacantGreen, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            val next = pos?.nextIdx?.let { s.stops[it] }
+            if (next != null) Text("${t("Next")}: ${next.name.toTitle()}" + (est.nextEta?.let { " · ${t("ETA")} " + TimeUtil.hhmmTo12h(it.toLocalTime().toString().take(5)) } ?: "") +
+                (est.kmToNextNow?.let { " · $it km" } ?: ""), style = MaterialTheme.typography.bodySmall)
+            val frac = if (s.totalKm > 0) (s.coveredKm.toFloat() / s.totalKm).coerceIn(0f, 1f) else 0f
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(s.stops.first().code, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                LinearProgressIndicator(progress = { frac }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(6.dp), color = VacantGreen)
+                Text(s.stops.last().code, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            }
+            if (s.totalKm > 0) Row {
+                Text("${s.coveredKm} km ${t("covered")}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                Text("${(s.totalKm - s.coveredKm).coerceAtLeast(0)} km ${t("left")}", style = MaterialTheme.typography.labelSmall)
+            }
+            ReportAge(est, MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 /** "Track on Home Screen" card that adds a live widget for this train. */

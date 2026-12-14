@@ -74,7 +74,7 @@ fun ChartLoadingScreen(title: String, subtitle: String, p: LoadProgress, onClose
             }
         }
         SectionCard {
-            val steps = listOf("Fetching train schedule", "Fetching train composition", "Analyzing coaches", "Checking second chart", "Computing journey paths")
+            val steps = listOf("Fetching train schedule", "Fetching train composition", "Reading every coach's chart", "Checking vacancy lists", "Computing journey paths")
             steps.forEachIndexed { i, label ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     when {
@@ -89,7 +89,8 @@ fun ChartLoadingScreen(title: String, subtitle: String, p: LoadProgress, onClose
                     Spacer(Modifier.width(12.dp))
                     Text(t(label), Modifier.weight(1f), fontWeight = if (i == p.step) FontWeight.Bold else FontWeight.Normal,
                         color = if (i > p.step) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                    if (i == 2 && p.classesTotal > 0) Text("${p.classesDone}/${p.classesTotal} ${t("classes")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (i == 2 && p.coaches.isNotEmpty()) Text("${p.coachesDone}/${p.coaches.size} ${t("coaches")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (i == 3 && p.classesTotal > 0) Text("${p.classesDone}/${p.classesTotal} ${t("classes")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (i < steps.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
@@ -98,7 +99,7 @@ fun ChartLoadingScreen(title: String, subtitle: String, p: LoadProgress, onClose
             SectionCard {
                 Row {
                     Text(t("COACHES"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(t("Vacant berths per coach"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("Free berths on your stretch"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -124,7 +125,7 @@ fun ChartLoadingScreen(title: String, subtitle: String, p: LoadProgress, onClose
                     Spacer(Modifier.width(10.dp))
                     Text("${p.vacantSoFar}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.width(6.dp))
-                    Text(t("vacant berth segments so far"), Modifier.weight(1f))
+                    Text(t("berths free on your stretch so far"), Modifier.weight(1f))
                 }
             }
         }

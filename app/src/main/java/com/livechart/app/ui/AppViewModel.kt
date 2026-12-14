@@ -46,6 +46,10 @@ data class ChartResult(
     val skippedRows: Int,
     val failedClasses: List<String>,
     val history: List<Snapshot>,
+    /** Full chart of every coach ("cls|coach" -> berths), when read. */
+    val coachCharts: Map<String, List<com.livechart.app.data.CoachBerth>> = emptyMap(),
+    val failedCoaches: List<String> = emptyList(),
+    val usedCoachCharts: Boolean = true,
 ) {
     val stations get() = schedule.stations
     fun code(i: Int) = stations[i].code
@@ -303,13 +307,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun retryFailed() {
         val r = result ?: return
         val prev = lastRead ?: return
-        if (r.failedClasses.isEmpty() || loading) return
+        if ((r.failedClasses.isEmpty() && r.failedCoaches.isEmpty()) || loading) return
         viewModelScope.launch {
             loading = true
             error = null
             try {
-                val again = ChartEngine.read(client, trainNo, date, r.code(r.boardIdx), r.chartType, r.failedClasses.toSet(), prev.composition) { loadProgress = it }
-                val merged = prev.copy(rows = prev.rows + again.rows, failedClasses = again.failedClasses)
+                val classes = (r.failedClasses + r.failedCoaches.map { it.substringBefore("|") }).toSet()
+                val coaches = (r.failedCoaches + prev.composition.coaches.filter { it.cls in r.failedClasses }.map { "${it.cls}|${it.name}" }).toSet()
+                val again = ChartEngine.read(client, trainNo, date, r.code(r.boardIdx), r.chartType, classes, prev.composition, coaches,
+                    Triple(ChartEngine.stationIndex(r.schedule), r.boardIdx, r.destIdx)) { loadProgress = it }
+                val merged = prev.copy(
+                    rows = prev.rows + again.rows, failedClasses = again.failedClasses,
+                    coachCharts = prev.coachCharts + again.coachCharts, failedCoaches = again.failedCoaches,
+                )
                 publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true)
             } catch (e: Exception) {
                 error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
@@ -339,7 +349,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             partialSeats = Planner.partialSeats(vacancies, bi, di),
             plans = Planner.planOptions(vacancies, bi, di, home),
             fetchedAt = now, skippedRows = skipped, failedClasses = read.failedClasses, history = hist,
+            coachCharts = read.coachCharts, failedCoaches = read.failedCoaches, usedCoachCharts = read.usedCoachCharts,
         )
+        coachCharts = read.coachCharts
         result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
         loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
     }
@@ -352,8 +364,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         error = null
         loadProgress = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
         try {
-            val read = ChartEngine.read(client, trainNo, date, s.stations[bi].code, chartChoice) { loadProgress = it; progress = it.message }
-            if (read.rows.isEmpty() && read.failedClasses.size == read.composition.coaches.map { it.cls }.distinct().size) {
+            val read = ChartEngine.read(client, trainNo, date, s.stations[bi].code, chartChoice,
+                stretch = Triple(ChartEngine.stationIndex(s), bi, di)) { loadProgress = it; progress = it.message }
+            if (read.rows.isEmpty() && read.coachCharts.isEmpty() && read.failedClasses.size == read.composition.coaches.map { it.cls }.distinct().size) {
                 throw IrctcException("IRCTC did not return vacancy data after 3 retries. The chart may not be ready yet; tap Retry.")
             }
             publish(s, bi, di, read, saveHistory = true)

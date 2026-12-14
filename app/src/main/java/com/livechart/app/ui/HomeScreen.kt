@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.EventSeat
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Alarm
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,93 +82,86 @@ import java.util.Locale
 fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
     var from by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     var to by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    var pick by remember { mutableStateOf<String?>(null) } // "from", "to", "station", "train"
+    var pick by remember { mutableStateOf<String?>(null) } // "from", "to", "station", "train", "all"
+    var dayOffset by rememberSaveable { mutableStateOf(0L) }
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        // Header
-        Surface(color = Color.Transparent) {
-            Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF1A237E), Color(0xFF4527A0), Color(0xFF6A1B9A)))).padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Livechart", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(t("Find vacant berths after the chart"), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
-                    }
-                    IconButton(onClick = { nav.open(Route.Settings) }) { Icon(Icons.Default.Settings, t("Settings"), tint = Color.White) }
+        // Header with one search box for everything
+        Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF1A237E), Color(0xFF4527A0), Color(0xFF6A1B9A)))).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Livechart", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(t("Vacant berths after the chart, live trains, PNR"), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
                 }
-                Spacer(Modifier.height(12.dp))
-                Surface(shape = RoundedCornerShape(28.dp), color = Color.White, modifier = Modifier.fillMaxWidth().clickable { pick = "train" }) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Search, null, tint = Color.Gray)
-                        Spacer(Modifier.size(10.dp))
-                        Text(t("Train no. or name for live status"), color = Color.Gray)
-                    }
+                FilledTonalButton(onClick = { nav.open(Route.Assistant) }, colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White)) {
+                    Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)); Spacer(Modifier.size(4.dp)); Text(t("Ask AI"))
+                }
+                IconButton(onClick = { nav.open(Route.Settings) }) { Icon(Icons.Default.Settings, t("Settings"), tint = Color.White) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(shape = RoundedCornerShape(28.dp), color = Color.White, modifier = Modifier.fillMaxWidth().clickable { pick = "all" }) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Search, null, tint = Color(0xFF4527A0))
+                    Spacer(Modifier.size(10.dp))
+                    Text(t("Train, route, station or PNR"), color = Color(0xFF555B73), modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.ArrowForward, null, tint = Color(0xFF4527A0))
                 }
             }
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // Trains between
-            Card {
-                Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            StationRow(Icons.Default.TripOrigin, from, t("From station")) { pick = "from" }
-                            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                            StationRow(Icons.Default.Flag, to, t("To station")) { pick = "to" }
-                        }
-                        IconButton(onClick = { val f = from; from = to; to = f }) { Icon(Icons.Default.SwapVert, t("Swap")) }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val f = from ?: return@Button
-                            val tt = to ?: return@Button
-                            nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
-                            nav.open(Route.Between(f.first, f.second, tt.first, tt.second))
-                        },
-                        enabled = from != null && to != null,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E9E5B)),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) { Text(t("Find trains")) }
-                    OutlinedButton(
-                        onClick = { nav.open(Route.SeatsAll(from?.first, from?.second, to?.first, to?.second)) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    ) { Icon(Icons.Default.AirlineSeatReclineNormal, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(t("Vacant seats on all these trains")) }
-                }
-            }
-
-            // Station live board
-            Card(onClick = { pick = "station" }) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.LocationOn, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.size(12.dp))
+            // Journey planner: the main job of the app
+            SectionCard {
+                Text(t("Find a seat for your journey"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(t("Checks every train between two stations whose chart is out"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(t("Live station"), fontWeight = FontWeight.SemiBold)
-                        Text(t("Trains arriving at a station, with platform and delay"), style = MaterialTheme.typography.bodySmall)
+                        StationRow(Icons.Default.TripOrigin, from, t("From station")) { pick = "from" }
+                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                        StationRow(Icons.Default.Flag, to, t("To station")) { pick = "to" }
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                    IconButton(onClick = { val f = from; from = to; to = f }) { Icon(Icons.Default.SwapVert, t("Swap")) }
                 }
+                Spacer(Modifier.height(8.dp))
+                val today = java.time.LocalDate.now()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(t("Today") to 0L, t("Tomorrow") to 1L).forEach { (l, n) -> FilterChip(selected = dayOffset == n, onClick = { dayOffset = n }, label = { Text(l) }) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        val f = from ?: return@Button; val tt = to ?: return@Button
+                        nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
+                        nav.open(Route.SeatsAll(f.first, f.second, tt.first, tt.second, autoCheck = true, date = today.plusDays(dayOffset).toString()))
+                    },
+                    enabled = from != null && to != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B873F)),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Icon(Icons.Default.AirlineSeatReclineNormal, null); Spacer(Modifier.size(8.dp)); Text(t("Find vacant seats")) }
+                OutlinedButton(
+                    onClick = {
+                        val f = from ?: return@OutlinedButton; val tt = to ?: return@OutlinedButton
+                        nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
+                        nav.open(Route.Between(f.first, f.second, tt.first, tt.second))
+                    },
+                    enabled = from != null && to != null,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) { Text(t("Only show trains")) }
             }
 
             // Services
             Text(t("Services"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 4) {
-                Service(Icons.Default.AirlineSeatReclineNormal, t("Vacant seats"), Color(0xFFE3ECFF), Modifier.weight(1f)) { nav.goTab(Tab.Seats) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 4) {
+                Service(Icons.Default.EventSeat, t("One train's seats"), Color(0xFFE3ECFF), Modifier.weight(1f)) { nav.goTab(Tab.Seats) }
                 Service(Icons.Default.Train, t("Live status"), Color(0xFFFFEBDD), Modifier.weight(1f)) { nav.goTab(Tab.Live) }
                 Service(Icons.Default.ConfirmationNumber, t("PNR status"), Color(0xFFDDF0FF), Modifier.weight(1f)) { nav.goTab(Tab.Pnr) }
-                Service(Icons.Default.DirectionsWalk, t("Deboarding chart"), Color(0xFFDFF5E4), Modifier.weight(1f)) { nav.goTab(Tab.Seats) }
-                Service(Icons.Default.SwapVert, t("Trains between"), Color(0xFFEDE3FF), Modifier.weight(1f)) { pick = "from" }
                 Service(Icons.Default.LocationOn, t("Live station"), Color(0xFFFFF3CC), Modifier.weight(1f)) { pick = "station" }
-                Service(Icons.Default.Speed, t("Speedometer"), Color(0xFFFFE0E3), Modifier.weight(1f)) { nav.open(Route.Speedometer) }
                 Service(Icons.Default.Map, t("Train map"), Color(0xFFD7F2F7), Modifier.weight(1f)) { nav.open(Route.Map()) }
                 Service(Icons.Default.Alarm, t("Alarms"), Color(0xFFFFE8CC), Modifier.weight(1f)) { nav.open(Route.Alarms) }
-                Service(Icons.Default.Search, t("Seats on all trains"), Color(0xFFCDEFD8), Modifier.weight(1f)) { nav.open(Route.SeatsAll()) }
                 Service(Icons.Default.Star, t("Special trains"), Color(0xFFFCE4EC), Modifier.weight(1f)) { nav.open(Route.Specials) }
-                Service(Icons.Default.AutoAwesome, t("Ask AI"), Color(0xFFEDE7F6), Modifier.weight(1f)) { nav.open(Route.Assistant) }
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
+                Service(Icons.Default.Speed, t("Speedometer"), Color(0xFFFFE0E3), Modifier.weight(1f)) { nav.open(Route.Speedometer) }
             }
 
             // Chart coming up
@@ -227,6 +224,7 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
         }
     }
 
+    if (pick == "all") UniversalSearchDialog(nav, chart) { pick = null }
     when (pick) {
         "train" -> TrainSearchDialog(nav.searches, chart.trainList, onPick = { tr ->
             pick = null

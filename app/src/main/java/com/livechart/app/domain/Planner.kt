@@ -14,6 +14,8 @@ data class Vacancy(
     val coachPosition: Int,
     val fromIdx: Int,
     val toIdx: Int,
+    /** Quota of the free segment (TTE, GN, ...) when known from the full coach chart. */
+    val quota: String = "",
 ) {
     val key: String get() = "$cls|$coach|$berthNo|$fromIdx|$toIdx"
 }
@@ -93,7 +95,7 @@ object Planner {
                 skipped++
                 null
             } else {
-                Vacancy(r.coach, r.cls, r.berthNo, r.berthCode, coachPos["${r.cls}|${r.coach}"] ?: 0, f, t)
+                Vacancy(r.coach, r.cls, r.berthNo, r.berthCode, coachPos["${r.cls}|${r.coach}"] ?: 0, f, t, r.quota)
             }
         }
         val merged = mapped
@@ -105,7 +107,8 @@ object Planner {
                 for (v in sorted) {
                     val last = out.lastOrNull()
                     if (last != null && v.fromIdx <= last.toIdx) {
-                        out[out.size - 1] = last.copy(toIdx = maxOf(last.toIdx, v.toIdx))
+                        out[out.size - 1] = last.copy(toIdx = maxOf(last.toIdx, v.toIdx), quota = last.quota.ifEmpty { v.quota },
+                            berthCode = last.berthCode.ifEmpty { v.berthCode })
                     } else {
                         out.add(v)
                     }
