@@ -18,6 +18,8 @@ object Lang {
 
     /** Long English texts referenced by key. */
     private val EN = mapOf(
+        "AI_HELP" to "I can answer that with an AI model. Open AI settings (top right) to add your own API key or download the offline model. Without them I can still: find trains between two stations (\"Orai to Bhopal\"), give a train's live status (\"Where is 12801?\"), and explain your chart with the quick questions.",
+        "AI_INTRO" to "Ask in English or Hindi. Examples:\n• Orai to Bhopal — lists trains and checks vacant seats only on trains whose chart is out\n• Where is 12801?\n• Which seat is best for me? (uses the chart you searched)\nEverything you search in Seats is shared with the assistant so it can explain it.",
         "CHART_INFO" to "Chart 1 is prepared about 4 hours before the train leaves its first station. Chart 2 is prepared about 30 minutes before departure, after current booking and cancellations. Big stations down the route make their own charts, so vacancies can change at each charting station.",
         "LEGAL_PRIVACY" to """
 Livechart does not ask you to log in and does not collect personal data.
@@ -258,5 +260,23 @@ By using Livechart you agree that:
         "Which seat is best for me?" to "मेरे लिए सबसे अच्छी सीट कौन सी?", "Will I need to change seats?" to "क्या सीट बदलनी पड़ेगी?", "Which coach has the most room?" to "किस कोच में सबसे ज़्यादा जगह?",
         "Where does the train get full?" to "ट्रेन कहाँ भरती है?", "Explain chart 1 and chart 2" to "चार्ट 1 और चार्ट 2 समझाएँ", "What do berth codes mean?" to "बर्थ कोड का मतलब?", "Can I take a vacant berth?" to "क्या मैं खाली बर्थ ले सकता हूँ?",
         "Track on Home Screen" to "होम स्क्रीन पर ट्रैक करें", "Widget auto-updates the live location" to "विजेट लाइव लोकेशन अपने-आप अपडेट करता है", "Add" to "जोड़ें", "Add to home screen" to "होम स्क्रीन पर जोड़ें",
+        "AI_HELP" to "इसका जवाब AI मॉडल दे सकता है। ऊपर दाईं ओर AI सेटिंग खोलें और अपनी API key जोड़ें या ऑफ़लाइन मॉडल डाउनलोड करें। उनके बिना भी मैं: दो स्टेशनों के बीच ट्रेनें खोज सकता हूँ (\"Orai to Bhopal\"), ट्रेन की लाइव स्थिति बता सकता हूँ (\"Where is 12801?\"), और आपका चार्ट समझा सकता हूँ।",
+        "AI_INTRO" to "हिंदी या अंग्रेज़ी में पूछें। उदाहरण:\n• Orai to Bhopal — ट्रेनें दिखाकर केवल उन्हीं में खाली सीट जाँचता है जिनका चार्ट बन चुका है\n• Where is 12801?\n• मेरे लिए सबसे अच्छी सीट कौन सी? (आपके खोजे चार्ट से)\nSeats में जो भी खोजते हैं वह सहायक को मिलता है।",
+        "Thinking" to "सोच रहा हूँ", "From app data" to "ऐप के डेटा से", "Grounded in your searches" to "आपकी खोज पर आधारित", "last chart" to "पिछला चार्ट", "all-trains search" to "सभी ट्रेनों की खोज",
+        "Uses" to "इस्तेमाल", "Station pairs and train numbers are looked up live." to "स्टेशन और ट्रेन नंबर लाइव देखे जाते हैं।",
+        "No searches yet. Ask \"Orai to Bhopal\" or a train number, or search seats first." to "अभी कोई खोज नहीं। \"Orai to Bhopal\" या ट्रेन नंबर पूछें, या पहले सीट खोजें।",
+        "What the AI knows" to "AI को क्या पता है", "AI settings" to "AI सेटिंग", "Forget searches" to "खोज भूल जाएँ", "No answer. Try asking differently." to "जवाब नहीं मिला। दूसरे तरीके से पूछें।",
+        "Quick answers still work." to "तुरंत जवाब अब भी काम करते हैं।", "Error" to "त्रुटि", "Which AI answers free questions" to "खुले सवालों का जवाब कौन सा AI दे",
+        "Automatic (API key, else offline model, else app answers)" to "अपने-आप (API key, नहीं तो ऑफ़लाइन मॉडल, नहीं तो ऐप)", "My API key (best answers, needs internet)" to "मेरी API key (सबसे अच्छे जवाब, इंटरनेट चाहिए)",
+        "Offline model on this phone" to "इस फ़ोन पर ऑफ़लाइन मॉडल", "App answers only (no AI)" to "केवल ऐप के जवाब (AI नहीं)", "API key" to "API key",
+        "Your question and your search results are sent to the provider you choose. The key is stored encrypted on this phone." to "आपका सवाल और खोज के नतीजे आपके चुने प्रदाता को भेजे जाते हैं। key इस फ़ोन पर एन्क्रिप्ट होकर रहती है।",
+        "Model" to "मॉडल", "API address (OpenAI-compatible)" to "API पता (OpenAI-संगत)", "Get a key" to "key पाएँ", "Save and use" to "सहेजें और इस्तेमाल करें", "Remove key" to "key हटाएँ",
+        "Offline model" to "ऑफ़लाइन मॉडल", "Qwen2.5 0.5B installed (about 550 MB)" to "Qwen2.5 0.5B इंस्टॉल (लगभग 550 MB)",
+        "The offline model is small, so it is used only to explain your results in words; seat numbers and trains always come from the app." to "ऑफ़लाइन मॉडल छोटा है, इसलिए केवल नतीजे शब्दों में समझाता है; सीट और ट्रेनें हमेशा ऐप से आती हैं।",
+        "Check vacant seats on these trains" to "इन ट्रेनों में खाली सीटें जाँचें", "Open live status" to "लाइव स्थिति खोलें", "Find vacant seats in this train" to "इस ट्रेन में खाली सीटें खोजें",
+        "Orai to Bhopal" to "Orai to Bhopal", "Where is 12801?" to "12801 कहाँ है?",
+        "Chart ready · can be checked now" to "चार्ट तैयार · अभी जाँच सकते हैं", "Chart not prepared yet" to "चार्ट अभी नहीं बना", "Chart time unknown" to "चार्ट समय अज्ञात",
+        "Already left your station" to "आपके स्टेशन से निकल चुकी", "Working out chart times…" to "चार्ट का समय निकाल रहे हैं…", "All ready" to "सभी तैयार", "None" to "कोई नहीं",
+        "Trains with a ready chart are ticked. Charts come out about 10 h before the train leaves its first station (morning trains: around 8 PM the night before)." to "जिन ट्रेनों का चार्ट तैयार है वे चुनी गई हैं। चार्ट पहले स्टेशन से छूटने के लगभग 10 घंटे पहले बनता है (सुबह की ट्रेनें: पिछली रात लगभग 8 बजे)।",
     )
 }

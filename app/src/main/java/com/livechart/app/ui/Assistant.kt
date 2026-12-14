@@ -1,14 +1,17 @@
 package com.livechart.app.ui
 
 import android.app.DownloadManager
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -21,101 +24,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.livechart.app.data.AiMemory
+import com.livechart.app.data.CloudLlm
 import com.livechart.app.data.LocalLlm
-import com.livechart.app.domain.Journey
-import com.livechart.app.domain.Planner
-import com.livechart.app.domain.classRank
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-data class ChatMsg(val fromUser: Boolean, val text: String, val source: String = "")
+data class ChatMsg(val fromUser: Boolean, val text: String, val source: String = "", val actions: List<AiAction> = emptyList())
 
-/** Compact facts about the current chart, used by both the quick answers and the AI. */
-object ChartFacts {
-    fun build(r: ChartResult): String {
-        val b = r.boardIdx; val d = r.destIdx
-        val touching = r.vacancies.filter { Journey.touches(it, b, d) }
-        val whole = touching.filter { Journey.covers(it, b, d) }.sortedWith(Planner.seatOrder(r.homeClass))
-        val legs = Journey.freePerLeg(r.vacancies, b, d)
-        val tight = legs.withIndex().minByOrNull { it.value }
-        val byClass = Journey.byClass(r.vacancies, b, d, r.homeClass)
-        val paths = Journey.paths(r.vacancies, b, d, r.homeClass, max = 3)
-        return buildString {
-            appendLine("Train ${r.composition.trainNo} ${r.composition.trainName}. Journey ${r.stations[b].name} (${r.code(b)}) to ${r.stations[d].name} (${r.code(d)}), ${d - b} station hops.")
-            appendLine("Chart ${r.chartType} prepared at ${r.composition.remote}. Chart 1: ${r.composition.chartOneDate ?: "not prepared"}. Chart 2: ${r.composition.chartTwoDate ?: "not prepared"}.")
-            appendLine("Passenger's class: ${r.homeClass ?: "not set"}.")
-            appendLine("Berths free the whole way: ${whole.size}. Free part of the way: ${touching.size - whole.size}.")
-            appendLine("By class (whole/part): " + byClass.joinToString { "${it.cls} ${it.whole}/${it.part}" } + ".")
-            if (whole.isNotEmpty()) appendLine("Best whole-way berths: " + whole.take(5).joinToString { "${it.coach} berth ${it.berthNo} ${berthName(it.berthCode)} (${it.cls})" } + ".")
-            if (tight != null) appendLine("Tightest stretch: ${r.code(b + tight.index)} to ${r.code(b + tight.index + 1)} with ${tight.value} free berths.")
-            paths.forEachIndexed { i, p ->
-                appendLine("Path ${i + 1}: " + p.legs.joinToString(" then ") { "${it.seat.coach}/${it.seat.berthNo} from ${r.code(it.boardIdx)} to ${r.code(it.leaveIdx)}" } +
-                    if (p.gaps.isNotEmpty()) " (no seat on " + p.gaps.joinToString { "${r.code(it.fromIdx)}-${r.code(it.toIdx)}" } + ")" else "")
-            }
-            if (r.failedClasses.isNotEmpty()) appendLine("Classes not loaded: ${r.failedClasses.joinToString()}.")
-        }
-    }
+/** "quick" = app answers only, "offline" = on-phone model, "cloud" = user's API key. */
+private fun engineOf(ctx: android.content.Context) = ctx.getSharedPreferences("ai", 0).getString("engine", "auto") ?: "auto"
+private fun setEngine(ctx: android.content.Context, e: String) = ctx.getSharedPreferences("ai", 0).edit().putString("engine", e).apply()
 
-    /** Instant answers that need no AI model. */
-    fun quick(r: ChartResult?, q: Int): String {
-        if (r == null && q != 4 && q != 5 && q != 6) return "Search vacant seats for a train first (Seats tab), then ask again. I explain the chart you are looking at."
-        return when (q) {
-            0 -> {
-                r!!
-                val b = r.boardIdx; val d = r.destIdx
-                val whole = r.vacancies.filter { Journey.covers(it, b, d) }.sortedWith(Planner.seatOrder(r.homeClass))
-                val mine = whole.filter { it.cls == r.homeClass }
-                when {
-                    mine.isNotEmpty() -> "In your class (${r.homeClass}) ${mine.size} berths are free all the way. Try ${mine.take(3).joinToString { "${it.coach} berth ${it.berthNo} (${berthName(it.berthCode)})" }}. Lower berths are easiest to ask the TTE for."
-                    whole.isNotEmpty() -> "No whole-way berth in ${r.homeClass ?: "your class"}, but ${whole.size} in other classes, e.g. ${whole.take(3).joinToString { "${it.coach} ${it.berthNo} (${it.cls})" }}. Another class needs the TTE's permission and may need a fare difference."
-                    else -> {
-                        val p = Journey.paths(r.vacancies, b, d, r.homeClass, 1).firstOrNull()
-                        if (p == null) "No vacant berth touches your stretch in this chart. Check again after the next chart."
-                        else "No single berth is free the whole way. Best plan: " + p.legs.joinToString(", then ") { "${it.seat.coach} ${it.seat.berthNo} from ${r.code(it.boardIdx)} to ${r.code(it.leaveIdx)}" } + "."
-                    }
-                }
-            }
-            1 -> {
-                r!!
-                val own = r.homeClass?.let { c -> Journey.paths(r.vacancies.filter { it.cls == c }, r.boardIdx, r.destIdx, c, 3) }.orEmpty()
-                val paths = own.takeIf { it.any { p -> p.whole } } ?: Journey.paths(r.vacancies, r.boardIdx, r.destIdx, r.homeClass, 3)
-                val prefix = if (r.homeClass != null && paths !== own) "Not possible within ${r.homeClass} alone. " else if (r.homeClass != null) "In ${r.homeClass}: " else ""
-                prefix + when {
-                    paths.isEmpty() -> "No vacant seat on your stretch in this chart."
-                    paths.first().direct -> "No change needed: ${paths.first().legs.first().seat.let { "${it.coach} berth ${it.berthNo}" }} is free for your whole journey."
-                    paths.first().whole -> "Yes, ${paths.first().changes} change. " + paths.first().legs.joinToString(" → ") { "${it.seat.coach} ${it.seat.berthNo} till ${r.code(it.leaveIdx)}" } + ". See the Paths tab for more options."
-                    else -> "Seats cover only part of your trip. " + paths.first().gaps.joinToString { "No seat from ${r.code(it.fromIdx)} to ${r.code(it.toIdx)}" } + "."
-                }
-            }
-            2 -> {
-                r!!
-                val c = r.vacancies.filter { Journey.covers(it, r.boardIdx, r.destIdx) }.groupBy { it.cls to it.coach }.maxByOrNull { it.value.size }
-                if (c == null) "No coach has a berth free for your whole stretch."
-                else "${c.key.second} (${c.key.first}) has the most room: ${c.value.size} berths free all the way. Open it in All Seats to see the layout."
-            }
-            3 -> {
-                r!!
-                val legs = Journey.freePerLeg(r.vacancies, r.boardIdx, r.destIdx)
-                val tight = legs.withIndex().minByOrNull { it.value } ?: return "Not enough data."
-                val loose = legs.withIndex().maxByOrNull { it.value }!!
-                if (tight.value == loose.value) return "Free berths stay the same (${tight.value}) on every stretch of your journey."
-                "Most crowded between ${r.stations[r.boardIdx + tight.index].name} and ${r.stations[r.boardIdx + tight.index + 1].name} (${tight.value} free). Most room between ${r.stations[r.boardIdx + loose.index].name} and ${r.stations[r.boardIdx + loose.index + 1].name} (${loose.value} free)."
-            }
-            4 -> "Chart 1 is made about 4 hours before the train leaves its first station. Chart 2 is made about 30 minutes before departure, after current bookings and cancellations. Big stations down the route make their own charts, so free berths can change at each one." +
-                (r?.let { " This train: Chart 1 ${it.composition.chartOneDate ?: "not ready"}, Chart 2 ${it.composition.chartTwoDate ?: "not ready yet"}." } ?: "")
-            5 -> "Berth codes: L lower, M middle, U upper, R side lower, P side upper, D side middle. Chair cars: W window, M middle, S/A aisle. Green = free the whole way, amber = free part of the way."
-            else -> "Vacant berths are allotted by the TTE, usually first to RAC and waiting-list passengers. Show the TTE the berth number from the chart and ask. Sitting in a higher class needs a valid ticket or paying the fare difference."
-        }
-    }
-
-    val QUICK = listOf(
-        "Which seat is best for me?", "Will I need to change seats?", "Which coach has the most room?",
-        "Where does the train get full?", "Explain chart 1 and chart 2", "What do berth codes mean?", "Can I take a vacant berth?",
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     val ctx = LocalContext.current
@@ -126,42 +51,66 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     var busy by remember { mutableStateOf(false) }
     var installed by remember { mutableStateOf(LocalLlm.installed(ctx)) }
     var dl by remember { mutableStateOf(LocalLlm.progress(ctx)) }
+    var cloud by remember { mutableStateOf(CloudLlm.load(ctx)) }
+    var engine by remember { mutableStateOf(engineOf(ctx)) }
+    var settings by remember { mutableStateOf(false) }
     var confirmDl by remember { mutableStateOf(false) }
+    var showContext by remember { mutableStateOf(false) }
     val hi = LocalHindi.current
     val list = rememberLazyListState()
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            dl = LocalLlm.progress(ctx)
-            installed = LocalLlm.installed(ctx)
-            delay(1000)
+    LaunchedEffect(Unit) { while (true) { dl = LocalLlm.progress(ctx); installed = LocalLlm.installed(ctx); delay(1000) } }
+    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.lastIndex) }
+
+    // Which model answers free questions.
+    val active = when (engine) {
+        "cloud" -> if (cloud.ready) "cloud" else "quick"
+        "offline" -> if (installed) "offline" else "quick"
+        "quick" -> "quick"
+        else -> if (cloud.ready) "cloud" else if (installed) "offline" else "quick"
+    }
+    val engineLabel = when (active) { "cloud" -> "${cloud.provider} · ${cloud.model}"; "offline" -> "Offline Qwen2.5 0.5B"; else -> "App answers only" }
+
+    fun runAction(a: AiAction) {
+        when (a) {
+            is AiAction.SeatsAll -> nav.open(Route.SeatsAll(a.from, a.fromName, a.to, a.toName, autoCheck = true))
+            is AiAction.Live -> nav.open(Route.Live(a.trainNo))
+            is AiAction.Seats -> { chart.prefill(a.trainNo, null, null, null, null, autoSearch = false); nav.goTab(Tab.Seats) }
         }
     }
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.lastIndex) }
+
+    val tr: (String) -> String = { x -> Lang.t(hi, x) }
 
     fun send(text: String) {
         if (text.isBlank() || busy) return
         msgs += ChatMsg(true, text)
         input = ""
-        val idx = ChartFacts.QUICK.indexOf(text)
-        if (idx >= 0 && !installed) { msgs += ChatMsg(false, ChartFacts.quick(r, idx), "Quick answer"); return }
-        if (!installed) {
-            msgs += ChatMsg(false, "For free questions, download the offline AI model (about 550 MB, once). Meanwhile try the quick questions above.", "Livechart")
-            return
-        }
         busy = true
-        msgs += ChatMsg(false, "…", "On-device AI")
+        msgs += ChatMsg(false, "…", tr("Thinking"))
         val at = msgs.lastIndex
         scope.launch {
             try {
-                val system = "You are the helper inside Livechart, an Indian Railways vacant-berth app. Answer in 2-5 short sentences" +
-                    (if (hi) " in simple Hindi" else " in simple English") +
-                    ". Use only the chart facts given. If the facts do not answer it, say so. The TTE allots vacant berths; never promise a seat."
-                val facts = r?.let { ChartFacts.build(it) } ?: "No chart is open."
-                val quickHint = if (idx >= 0) "\nHelpful pre-computed answer: " + ChartFacts.quick(r, idx) else ""
-                LocalLlm.ask(ctx, system, "Chart facts:\n$facts$quickHint\n\nQuestion: $text") { part -> msgs[at] = ChatMsg(false, part.ifEmpty { "…" }, "On-device AI") }
+                // 1) Requests the app can answer with real data.
+                val direct = AssistantBrain.handle(ctx, text, r)
+                // Exact app answers are shown as-is; only a cloud model is allowed to reword them.
+                if (direct != null && (active != "cloud" || direct.actions.isNotEmpty())) {
+                    msgs[at] = ChatMsg(false, direct.text, tr(direct.source), direct.actions); return@launch
+                }
+                // 2) Free questions go to the chosen model with the app's facts.
+                if (active == "quick") {
+                    msgs[at] = ChatMsg(false, tr("AI_HELP"), tr("Livechart")); return@launch
+                }
+                val system = "You are the assistant inside Livechart, an Indian Railways vacant-berth app. " +
+                    "Answer in 2-6 short sentences" + (if (hi) " in simple Hindi" else " in simple English") + ". " +
+                    "Use ONLY the facts below about the app and the user's searches. Quote train numbers, coaches and berth numbers exactly. " +
+                    "If the facts do not contain the answer, say what the user should search in the app. Never invent seats or trains. Never promise a seat; the TTE allots berths.\n\n" +
+                    AssistantBrain.context(ctx, r)
+                val hint = direct?.let { "\n(App's own answer to use: ${it.text})" } ?: ""
+                val ans = if (active == "cloud") CloudLlm.ask(cloud, system, text + hint)
+                else LocalLlm.ask(ctx, system, text + hint) { part -> msgs[at] = ChatMsg(false, part.ifEmpty { "…" }, tr("On-device AI")) }
+                msgs[at] = ChatMsg(false, ans.ifBlank { direct?.text ?: tr("No answer. Try asking differently.") }, if (active == "cloud") cloud.provider else tr("On-device AI"), direct?.actions.orEmpty())
             } catch (e: Exception) {
-                msgs[at] = ChatMsg(false, (if (idx >= 0) ChartFacts.quick(r, idx) + "\n\n" else "") + (e.message ?: "AI failed."), "Quick answer")
+                msgs[at] = ChatMsg(false, (e.message ?: "AI failed.") + "\n\n" + tr("Quick answers still work."), tr("Error"))
             } finally {
                 busy = false
             }
@@ -174,69 +123,55 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
             title = {
                 Column {
                     Text(t("Ask Livechart"), fontWeight = FontWeight.Bold)
-                    Text(
-                        (if (installed) t("Offline AI ready") else t("Quick answers · AI not downloaded")) +
-                            (r?.let { " · ${it.composition.trainNo} ${it.code(it.boardIdx)}→${it.code(it.destIdx)}" } ?: ""),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                    )
+                    Text(engineLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
                 }
+            },
+            actions = {
+                IconButton(onClick = { showContext = true }) { Icon(Icons.Default.Info, t("What the AI knows")) }
+                IconButton(onClick = { settings = true }) { Icon(Icons.Default.Tune, t("AI settings")) }
             },
         )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            // Model card
-            Surface(
-                Modifier.fillMaxWidth().padding(12.dp), shape = RoundedCornerShape(16.dp),
-                color = Color.Transparent,
+            // What the assistant is using
+            Box(
+                Modifier.fillMaxWidth().padding(12.dp)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF3949AB), Color(0xFF8E24AA))), RoundedCornerShape(16.dp)).padding(14.dp),
             ) {
-                Box(Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF3949AB), Color(0xFF8E24AA))), RoundedCornerShape(16.dp)).padding(14.dp)) {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AutoAwesome, null, tint = Color.White)
-                            Spacer(Modifier.width(8.dp))
-                            Text(t("Offline AI (Qwen2.5 0.5B)"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            if (installed) TextButton(onClick = { LocalLlm.delete(ctx); installed = false }) { Text(t("Delete"), color = Color.White) }
-                        }
-                        val d = dl
-                        when {
-                            installed -> Text(t("Runs fully on your phone. Your chart never leaves the device."), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                            d != null && d.status in listOf(DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED) -> {
-                                Text("${t("Downloading")} ${d.done / 1_000_000} / ${d.total / 1_000_000} MB" + if (d.status == DownloadManager.STATUS_PAUSED) " · " + t("paused (waiting for network)") else "", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                LinearProgressIndicator(progress = { (d.done.toFloat() / d.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
-                                TextButton(onClick = { LocalLlm.cancelDownload(ctx) }) { Text(t("Cancel"), color = Color.White) }
-                            }
-                            else -> {
-                                Text(t("Optional. Download once (about 550 MB, Wi-Fi recommended) to ask anything about your chart offline. Quick answers work without it."), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                                if (d?.status == DownloadManager.STATUS_FAILED) Text(t("Last download failed. Try again."), color = Color(0xFFFFCDD2), style = MaterialTheme.typography.labelSmall)
-                                Button(onClick = { confirmDl = true }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF3949AB)), modifier = Modifier.padding(top = 6.dp)) {
-                                    Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Download AI model"))
-                                }
-                            }
-                        }
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text(t("Grounded in your searches"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     }
+                    val known = listOfNotNull(
+                        r?.let { "${it.composition.trainNo} ${it.code(it.boardIdx)}→${it.code(it.destIdx)}" } ?: AiMemory.chart(ctx)?.let { t("last chart") },
+                        AiMemory.multi(ctx)?.let { t("all-trains search") },
+                    )
+                    Text(
+                        if (known.isEmpty()) t("No searches yet. Ask \"Orai to Bhopal\" or a train number, or search seats first.")
+                        else t("Uses") + ": " + known.joinToString(" + ") + ". " + t("Station pairs and train numbers are looked up live."),
+                        color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChartFacts.QUICK.forEach { q -> AssistChip(onClick = { send(q) }, label = { Text(t(q)) }, leadingIcon = { Icon(Icons.Default.Bolt, null, Modifier.size(16.dp), tint = PartTint) }) }
+                (ChartFacts.QUICK + listOf("Orai to Bhopal", "Where is 12801?")).forEach { q ->
+                    AssistChip(onClick = { send(q) }, label = { Text(t(q)) }, leadingIcon = { Icon(Icons.Default.Bolt, null, Modifier.size(16.dp), tint = PartTint) })
+                }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (msgs.isEmpty()) item {
-                    Text(
-                        if (r == null) t("Open a chart in the Seats tab, then ask about seats, coaches and seat changes.") else t("Ask about this chart, or tap a quick question."),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                if (msgs.isEmpty()) item { Text(t("AI_INTRO"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(msgs.size) { i ->
                     val m = msgs[i]
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (m.fromUser) Indigo else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.widthIn(max = 320.dp),
-                        ) {
+                        Surface(shape = RoundedCornerShape(16.dp), color = if (m.fromUser) Indigo else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.widthIn(max = 330.dp)) {
                             Column(Modifier.padding(12.dp)) {
                                 Text(m.text, color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurface)
-                                if (m.source.isNotEmpty()) Text(t(m.source), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (m.actions.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    m.actions.forEach { a -> Button(onClick = { runAction(a) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text(t(a.label), style = MaterialTheme.typography.labelMedium) } }
+                                }
+                                if (m.source.isNotEmpty()) Text(m.source, style = MaterialTheme.typography.labelSmall, color = if (m.fromUser) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -251,6 +186,24 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
             }
         }
     }
+
+    if (showContext) AlertDialog(
+        onDismissRequest = { showContext = false },
+        title = { Text(t("What the AI knows")) },
+        text = { Column(Modifier.heightIn(max = 460.dp).verticalScrollCompat()) { Text(AssistantBrain.context(ctx, r), style = MaterialTheme.typography.bodySmall) } },
+        dismissButton = { TextButton(onClick = { AiMemory.clear(ctx); showContext = false }) { Text(t("Forget searches")) } },
+        confirmButton = { TextButton(onClick = { showContext = false }) { Text(t("Close")) } },
+    )
+
+    if (settings) AiSettingsSheet(
+        engine, installed, dl, cloud,
+        onEngine = { engine = it; setEngine(ctx, it) },
+        onCloud = { cloud = it; CloudLlm.save(ctx, it) },
+        onDownload = { confirmDl = true },
+        onDelete = { LocalLlm.delete(ctx); installed = false },
+        onCancelDl = { LocalLlm.cancelDownload(ctx) },
+        onDismiss = { settings = false },
+    )
     if (confirmDl) AlertDialog(
         onDismissRequest = { confirmDl = false },
         icon = { Icon(Icons.Default.Download, null) },
@@ -259,4 +212,71 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
         dismissButton = { TextButton(onClick = { confirmDl = false }) { Text(t("Cancel")) } },
         confirmButton = { TextButton(onClick = { confirmDl = false; LocalLlm.startDownload(ctx) }) { Text(t("Download")) } },
     )
+}
+
+@Composable
+private fun Modifier.verticalScrollCompat(): Modifier = this.then(Modifier.verticalScroll(rememberScrollState()))
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun AiSettingsSheet(
+    engine: String, installed: Boolean, dl: LocalLlm.Dl?, cloud: CloudLlm.Config,
+    onEngine: (String) -> Unit, onCloud: (CloudLlm.Config) -> Unit, onDownload: () -> Unit, onDelete: () -> Unit, onCancelDl: () -> Unit, onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var c by remember { mutableStateOf(cloud) }
+    var showKey by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { onCloud(c); onDismiss() }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(t("AI settings"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(t("Which AI answers free questions"), style = MaterialTheme.typography.labelLarge)
+            listOf(
+                "auto" to t("Automatic (API key, else offline model, else app answers)"),
+                "cloud" to t("My API key (best answers, needs internet)"),
+                "offline" to t("Offline model on this phone"),
+                "quick" to t("App answers only (no AI)"),
+            ).forEach { (k, l) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = engine == k, onClick = { onEngine(k) }); Text(l)
+                }
+            }
+            HorizontalDivider()
+            Text(t("API key"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(t("Your question and your search results are sent to the provider you choose. The key is stored encrypted on this phone."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CloudLlm.PROVIDERS.forEach { p ->
+                    FilterChip(selected = c.provider == p.name, onClick = {
+                        c = if (p.name == "Custom") c.copy(provider = p.name) else c.copy(provider = p.name, baseUrl = p.baseUrl, model = p.model)
+                    }, label = { Text(p.name) })
+                }
+            }
+            OutlinedTextField(c.key, { c = c.copy(key = it.trim()) }, Modifier.fillMaxWidth(), label = { Text(t("API key")) }, singleLine = true,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = { IconButton(onClick = { showKey = !showKey }) { Icon(if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility, null) } })
+            OutlinedTextField(c.model, { c = c.copy(model = it) }, Modifier.fillMaxWidth(), label = { Text(t("Model")) }, singleLine = true)
+            OutlinedTextField(c.baseUrl, { c = c.copy(baseUrl = it) }, Modifier.fillMaxWidth(), label = { Text(t("API address (OpenAI-compatible)")) }, singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CloudLlm.PROVIDERS.firstOrNull { it.name == c.provider }?.keyUrl?.takeIf { it.isNotEmpty() }?.let { url ->
+                    OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) { Text(t("Get a key")) }
+                }
+                Button(onClick = { onCloud(c); onEngine("cloud") }, enabled = c.ready) { Text(t("Save and use")) }
+                if (c.key.isNotEmpty()) TextButton(onClick = { c = c.copy(key = ""); CloudLlm.clearKey(ctx) }) { Text(t("Remove key"), color = BookedTint) }
+            }
+            HorizontalDivider()
+            Text(t("Offline model"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            when {
+                installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("Qwen2.5 0.5B installed (about 550 MB)"), Modifier.weight(1f)); TextButton(onClick = onDelete) { Text(t("Delete"), color = BookedTint) }
+                }
+                dl != null && dl.status in listOf(DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED) -> Column {
+                    Text("${t("Downloading")} ${dl.done / 1_000_000} / ${dl.total / 1_000_000} MB")
+                    LinearProgressIndicator(progress = { (dl.done.toFloat() / dl.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    TextButton(onClick = onCancelDl) { Text(t("Cancel")) }
+                }
+                else -> Button(onClick = onDownload) { Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Download AI model")) }
+            }
+            Text(t("The offline model is small, so it is used only to explain your results in words; seat numbers and trains always come from the app."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

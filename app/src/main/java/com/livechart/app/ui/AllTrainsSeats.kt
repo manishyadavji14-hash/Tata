@@ -56,7 +56,10 @@ data class TrainSeats(
     val message: String? = null,
     val failedClasses: List<String> = emptyList(),
     val percent: Int = 0,
-)
+    val window: com.livechart.app.data.ChartWindow.Window? = null,
+) {
+    val chartState get() = window?.state ?: com.livechart.app.data.ChartWindow.State.Unknown
+}
 
 class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
     private val irctc = IrctcClient(app)
@@ -76,6 +79,9 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
+    private val schedules = java.util.concurrent.ConcurrentHashMap<String, com.livechart.app.data.Schedule>()
+    var windowsLoading by mutableStateOf(false)
+        private set
 
     private fun depHour(t: BetweenTrain): Float? = runCatching {
         val lt = LocalTime.parse(com.livechart.app.data.TimeUtil.hhmm(t.dep), DateTimeFormatter.ofPattern("H:mm"))
@@ -87,7 +93,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
         return h >= window.start && h <= window.endInclusive
     }
 
-    fun findTrains() {
+    fun findTrains(autoCheck: Boolean = false) {
         val f = from ?: return; val tt = to ?: return
         job?.cancel()
         job = viewModelScope.launch {
@@ -95,14 +101,42 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val list = Ntes.client.trainsBetween(f.first, tt.first).sortedBy { com.livechart.app.data.TimeUtil.hhmm(it.dep) }
                 trains = list.map { TrainSeats(it) }
-                selected = list.filter { inWindow(it) }.map { it.number }.toSet()
+                selected = emptySet()
                 if (list.isEmpty()) error = "No direct trains found between ${f.first} and ${tt.first}."
+                loadWindows(f.first)
+                if (autoCheck && selected.isNotEmpty()) { listing = false; checkSelected() }
             } catch (e: Exception) {
                 error = (e as? IrctcException)?.message ?: e.message
             } finally {
                 listing = false
             }
         }
+    }
+
+    /** Reads each train's route to work out when its chart is out and when it leaves the boarding station. */
+    private suspend fun loadWindows(fromCode: String) {
+        windowsLoading = true
+        val gate = Semaphore(4)
+        kotlinx.coroutines.coroutineScope {
+            trains.forEach { ts ->
+                launch {
+                    gate.withPermit {
+                        val no = ts.train.number
+                        val sch = schedules[no] ?: runCatching { irctc.schedule(no) }.getOrNull()?.also { schedules[no] = it }
+                        val w = sch?.let { sc -> sc.stations.indexOfFirst { it.code == fromCode }.takeIf { it >= 0 }?.let { com.livechart.app.data.ChartWindow.of(sc, it, date) } }
+                        update(no) { it.copy(window = w) }
+                    }
+                }
+            }
+        }
+        windowsLoading = false
+        // Pre-select only trains whose chart is out and which have not left yet.
+        selected = trains.filter { inWindow(it.train) && it.chartState == com.livechart.app.data.ChartWindow.State.Ready }.map { it.train.number }.toSet()
+    }
+
+    fun recompute() {
+        val f = from ?: return
+        viewModelScope.launch { loadWindows(f.first) }
     }
 
     private fun update(no: String, f: (TrainSeats) -> TrainSeats) {
@@ -118,13 +152,19 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             checking = true
             val gate = Semaphore(2)
             val todo = trains.filter { it.train.number in only }
+            // Trains whose chart is not out yet are skipped (no point asking IRCTC).
+            todo.filter { it.chartState == com.livechart.app.data.ChartWindow.State.NotYet && only.size > 1 }.forEach {
+                update(it.train.number) { s -> s.copy(state = CheckState.NoChart, message = s.window?.label()) }
+            }
             todo.forEach { update(it.train.number) { s -> s.copy(state = CheckState.Waiting, message = null) } }
             kotlinx.coroutines.coroutineScope {
                 todo.forEach { ts ->
-                    launch { gate.withPermit { checkOne(ts.train, f.first, tt.first) } }
+                    if (!(ts.chartState == com.livechart.app.data.ChartWindow.State.NotYet && only.size > 1))
+                        launch { gate.withPermit { checkOne(ts.train, f.first, tt.first) } }
                 }
             }
             checking = false
+            com.livechart.app.data.AiMemory.saveMulti(getApplication(), f, tt, date, trains)
         }
     }
 
@@ -137,7 +177,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         try {
-            val s = irctc.schedule(no)
+            val s = schedules[no] ?: irctc.schedule(no).also { schedules[no] = it }
             val b = s.stations.indexOfFirst { it.code == fromCode }
             val d = s.stations.indexOfFirst { it.code == toCode }
             if (b < 0 || d <= b) { update(no) { it.copy(state = CheckState.Failed, message = "Stations not on this train's route") }; return }
@@ -175,12 +215,18 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
     LaunchedEffect(route) {
         if (route.from != null && vm.from == null) vm.from = route.from to (route.fromName ?: route.from)
         if (route.to != null && vm.to == null) vm.to = route.to to (route.toName ?: route.to)
+        if (route.autoCheck && route.from != null && route.to != null) {
+            vm.from = route.from to (route.fromName ?: route.from); vm.to = route.to to (route.toName ?: route.to)
+            vm.findTrains(autoCheck = true)
+        }
     }
     var pick by remember { mutableStateOf<String?>(null) }
     var pickDate by remember { mutableStateOf(false) }
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
     val windows = listOf("Any time" to 0f..24f, "Early (0–6)" to 0f..6f, "Morning (6–12)" to 6f..12f, "Afternoon (12–17)" to 12f..17f, "Evening (17–21)" to 17f..21f, "Night (21–24)" to 21f..24f)
 
+    val lblReady = t("Chart ready · can be checked now"); val lblNotYet = t("Chart not prepared yet")
+    val lblUnknown = t("Chart time unknown"); val lblLeft = t("Already left your station")
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
@@ -204,7 +250,7 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val today = LocalDate.now()
-                        listOf(t("Today") to today, t("Tomorrow") to today.plusDays(1)).forEach { (l, d) -> FilterChip(selected = vm.date == d, onClick = { vm.date = d }, label = { Text(l) }) }
+                        listOf(t("Today") to today, t("Tomorrow") to today.plusDays(1)).forEach { (l, d) -> FilterChip(selected = vm.date == d, onClick = { vm.date = d; vm.recompute() }, label = { Text(l) }) }
                         AssistChip(onClick = { pickDate = true }, label = { Text(vm.date.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))) }, leadingIcon = { Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp)) })
                     }
                     Text(t("Departure from your boarding station"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
@@ -237,10 +283,14 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("${visible.size} ${t("trains")} · ${vm.selected.size} ${t("selected")}", fontWeight = FontWeight.Bold)
-                                Text(t("Tick the trains to check, or check all."), style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    if (vm.windowsLoading) t("Working out chart times…") else t("Trains with a ready chart are ticked. Charts come out about 10 h before the train leaves its first station (morning trains: around 8 PM the night before)."),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
                             }
-                            TextButton(onClick = { vm.selected = if (vm.selected.size == visible.size) emptySet() else visible.map { it.train.number }.toSet() }) {
-                                Text(if (vm.selected.size == visible.size) t("None") else t("All"))
+                            val ready = visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Ready }.map { it.train.number }.toSet()
+                            TextButton(onClick = { vm.selected = if (vm.selected.isNotEmpty()) emptySet() else ready }) {
+                                Text(if (vm.selected.isNotEmpty()) t("None") else t("All ready"))
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -259,13 +309,28 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         }
                     }
                 }
-                val ranked = visible.sortedWith(compareBy({ if (it.state == CheckState.Done && it.whole > 0) 0 else if (it.state == CheckState.Done) 1 else 2 }, { -it.whole }, { com.livechart.app.data.TimeUtil.hhmm(it.train.dep) }))
-                items(ranked, key = { it.train.number }) { ts ->
-                    TrainSeatsCard(vm, ts, onOpen = {
-                        val f = vm.from ?: return@TrainSeatsCard; val tt = vm.to ?: return@TrainSeatsCard
-                        chart.prefill(ts.train.number, f.first, tt.first, vm.date, vm.cls, autoSearch = true)
-                        nav.goTab(Tab.Seats)
-                    })
+                val groups = listOf(
+                    Triple(lblReady, FreeTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Ready }),
+                    Triple(lblNotYet, PartTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.NotYet }),
+                    Triple(lblUnknown, UnknownTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Unknown }),
+                    Triple(lblLeft, BookedTint, visible.filter { it.chartState == com.livechart.app.data.ChartWindow.State.Departed }),
+                )
+                groups.forEach { (title, col, list) ->
+                    if (list.isEmpty()) return@forEach
+                    item(key = "h-$title") {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            Box(Modifier.size(10.dp).background(col, CircleShape)); Spacer(Modifier.width(8.dp))
+                            Text("$title (${list.size})", fontWeight = FontWeight.Bold, color = col)
+                        }
+                    }
+                    val ranked = list.sortedWith(compareBy({ if (it.state == CheckState.Done && it.whole > 0) 0 else if (it.state == CheckState.Done) 1 else 2 }, { -it.whole }, { com.livechart.app.data.TimeUtil.hhmm(it.train.dep) }))
+                    items(ranked, key = { it.train.number }) { ts ->
+                        TrainSeatsCard(vm, ts, onOpen = {
+                            val f = vm.from ?: return@TrainSeatsCard; val tt = vm.to ?: return@TrainSeatsCard
+                            chart.prefill(ts.train.number, f.first, tt.first, vm.date, vm.cls, autoSearch = true)
+                            nav.goTab(Tab.Seats)
+                        })
+                    }
                 }
             }
         }
@@ -281,7 +346,7 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
         val state = rememberDatePickerState(initialSelectedDateMillis = vm.date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { pickDate = false },
-            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { vm.date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; pickDate = false }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { vm.date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(); vm.recompute() }; pickDate = false }) { Text("OK") } },
             dismissButton = { TextButton(onClick = { pickDate = false }) { Text(t("Cancel")) } },
         ) { DatePicker(state) }
     }
@@ -321,6 +386,11 @@ private fun TrainSeatsCard(vm: AllSeatsViewModel, ts: TrainSeats, onOpen: () -> 
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Pill(label, col, filled = ts.state == CheckState.Done && ts.whole > 0)
+        }
+        ts.window?.let { w ->
+            Text(t(w.label()), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                color = when (w.state) { com.livechart.app.data.ChartWindow.State.Ready -> FreeTint; com.livechart.app.data.ChartWindow.State.NotYet -> PartTint; com.livechart.app.data.ChartWindow.State.Departed -> BookedTint; else -> UnknownTint },
+                modifier = Modifier.padding(top = 4.dp))
         }
         if (ts.state == CheckState.Loading) LinearProgressIndicator(progress = { ts.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         if (ts.state == CheckState.Done) {

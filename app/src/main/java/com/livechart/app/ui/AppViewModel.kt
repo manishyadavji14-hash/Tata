@@ -340,6 +340,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             plans = Planner.planOptions(vacancies, bi, di, home),
             fetchedAt = now, skippedRows = skipped, failedClasses = read.failedClasses, history = hist,
         )
+        result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
         loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
     }
 

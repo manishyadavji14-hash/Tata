@@ -74,6 +74,26 @@ object StationDb {
         }
     }
 
+    /** Best station for a typed name or code ("orai", "new delhi", "PRYJ"). Junctions and exact matches win. */
+    fun find(query: String): Info? {
+        val q = query.trim().lowercase()
+            .replace(Regex("\\b(railway|station|rly|stn)\\b"), "")
+            .replace(Regex("\\bjunction\\b"), "jn").replace("jn.", "jn")
+            .replace(Regex("\\s+"), " ").trim()
+        if (q.isEmpty()) return null
+        if (q.length <= 5) map[q.uppercase()]?.let { i -> return RENAMED[i.code]?.let { map[it.first] } ?: i }
+        // Old names (Allahabad, Jhansi, Mughalsarai...) map to the renamed station.
+        val pool = map.values.filter { !isCabin(it) }
+        fun n(i: Info) = i.name.lowercase().replace(".", "")
+        fun current(i: Info) = RENAMED[i.code]?.let { map[it.first] } ?: i
+        val hit = pool.filter { n(it) == q }.minByOrNull { it.code.length }
+            ?: listOf("jn", "central", "cantt", "terminal", "city").firstNotNullOfOrNull { suf -> pool.firstOrNull { n(it) == "$q $suf" } }
+            ?: pool.firstOrNull { n(it).replace(" ", "") == q.replace(" ", "") || n(it).replace(" ", "") == q.replace(" ", "") + "jn" }
+            ?: pool.filter { n(it).startsWith("$q ") }.sortedWith(compareBy({ !n(it).contains(" jn") }, { it.name.length })).firstOrNull()
+            ?: pool.filter { n(it).contains(q) }.sortedWith(compareBy({ !n(it).contains(" jn") }, { it.name.length })).firstOrNull()
+        return hit?.let { current(it) }
+    }
+
     fun inBox(south: Double, north: Double, west: Double, east: Double): List<Info> =
         map.values.filter { it.code !in OLD_CODES && it.lat != null && it.lon != null && it.lat in south..north && it.lon in west..east }
 

@@ -99,9 +99,24 @@ object LocalLlm {
     fun prompt(system: String, user: String): String =
         "<|im_start|>system\n$system<|im_end|>\n<|im_start|>user\n$user<|im_end|>\n<|im_start|>assistant\n"
 
+    /** Fixes model output: literal "\\n" escapes, runs of blank lines, chat tokens. */
+    fun clean(raw: String): String = raw
+        .replace("<|im_end|>", "").replace("<|im_start|>", "").replace("<|endoftext|>", "")
+        .replace("\\n", "\n").replace("\\t", " ")
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
+
+    /** True when the model is looping (same line again and again, or empty lines only). */
+    private fun looping(t: String): Boolean {
+        if (Regex("(\\\\n|\n){6,}").containsMatchIn(t.takeLast(80))) return true
+        val lines = t.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return lines.size >= 4 && lines.takeLast(3).distinct().size == 1
+    }
+
     /**
-     * Streams the answer; `onPart` gets the text so far. Throws IllegalStateException
-     * with a readable message if the phone cannot run the model.
+     * Streams the answer; `onPart` gets the cleaned text so far. Stops early when the
+     * model starts repeating itself. Throws IllegalStateException with a readable
+     * message if the phone cannot run the model.
      */
     suspend fun ask(ctx: Context, system: String, user: String, onPart: (String) -> Unit): String {
         val eng = try {
@@ -109,16 +124,31 @@ object LocalLlm {
         } catch (e: Throwable) {
             throw IllegalStateException("This phone could not start the AI model (${e.javaClass.simpleName}). It needs a 64-bit phone with about 2 GB free memory.")
         }
-        // Keep the prompt inside the model's 1280-token window.
         var u = user
-        while (runCatching { eng.sizeInTokens(prompt(system, u)) }.getOrDefault(0) > 900 && u.length > 400) u = u.take((u.length * 0.8).toInt())
+        while (runCatching { eng.sizeInTokens(prompt(system, u)) }.getOrDefault(0) > 950 && u.length > 400) u = u.take((u.length * 0.8).toInt())
+        val session = com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession.createFromOptions(
+            eng,
+            com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTemperature(0.2f).setTopK(20).setTopP(0.9f).build(),
+        )
         val sb = StringBuilder()
-        return suspendCancellableCoroutine { cont ->
-            val fut = eng.generateResponseAsync(prompt(system, u)) { part, done ->
-                if (part != null) { sb.append(part); onPart(sb.toString().replace("<|im_end|>", "").trim()) }
-                if (done && cont.isActive) cont.resumeWith(Result.success(sb.toString().replace("<|im_end|>", "").trim()))
+        return try {
+            suspendCancellableCoroutine { cont ->
+                session.addQueryChunk(prompt(system, u))
+                session.generateResponseAsync { part, done ->
+                    if (part != null) sb.append(part)
+                    val text = clean(sb.toString())
+                    val stop = looping(sb.toString()) || text.length > 900
+                    if (!done) onPart(text)
+                    if ((done || stop) && cont.isActive) {
+                        if (stop && !done) runCatching { session.cancelGenerateResponseAsync() }
+                        cont.resumeWith(Result.success(text.lines().dropLastWhile { it.isBlank() }.joinToString("\n")))
+                    }
+                }
+                cont.invokeOnCancellation { runCatching { session.cancelGenerateResponseAsync() } }
             }
-            cont.invokeOnCancellation { runCatching { fut.cancel(true) } }
+        } finally {
+            runCatching { session.close() }
         }
     }
 }
