@@ -180,7 +180,8 @@ class NtesClient {
 
     suspend fun call(query: String): JSONObject = withContext(Dispatchers.IO) {
         var lastErr: Exception? = null
-        repeat(2) {
+        repeat(4) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(1000L shl (attempt - 1))
             try {
                 val (mk, mv) = NtesCrypto.metaHeader()
                 val body = JSONObject().put("jsonIn", NtesCrypto.build(query)).toString()

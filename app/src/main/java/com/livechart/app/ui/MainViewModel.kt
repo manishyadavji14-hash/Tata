@@ -22,6 +22,9 @@ sealed interface Route {
     data object Speedometer : Route
     data class Legal(val kind: String) : Route
     data object Alarms : Route
+    data object Specials : Route
+    data class SeatsAll(val from: String? = null, val fromName: String? = null, val to: String? = null, val toName: String? = null) : Route
+    data object Assistant : Route
     data class Map(val focusTrain: String? = null, val station: String? = null) : Route
 }
 

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Train
@@ -81,14 +83,14 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Header
-        Surface(color = MaterialTheme.colorScheme.primary) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Surface(color = Color.Transparent) {
+            Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF1A237E), Color(0xFF4527A0), Color(0xFF6A1B9A)))).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Livechart", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-                        Text(t("Find vacant berths after the chart"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary)
+                        Text("Livechart", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(t("Find vacant berths after the chart"), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
                     }
-                    IconButton(onClick = { nav.open(Route.Settings) }) { Icon(Icons.Default.Settings, t("Settings"), tint = MaterialTheme.colorScheme.onPrimary) }
+                    IconButton(onClick = { nav.open(Route.Settings) }) { Icon(Icons.Default.Settings, t("Settings"), tint = Color.White) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Surface(shape = RoundedCornerShape(28.dp), color = Color.White, modifier = Modifier.fillMaxWidth().clickable { pick = "train" }) {
@@ -125,6 +127,10 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E9E5B)),
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) { Text(t("Find trains")) }
+                    OutlinedButton(
+                        onClick = { nav.open(Route.SeatsAll(from?.first, from?.second, to?.first, to?.second)) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    ) { Icon(Icons.Default.AirlineSeatReclineNormal, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(t("Vacant seats on all these trains")) }
                 }
             }
 
@@ -153,6 +159,10 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 Service(Icons.Default.Speed, t("Speedometer"), Color(0xFFFFE0E3), Modifier.weight(1f)) { nav.open(Route.Speedometer) }
                 Service(Icons.Default.Map, t("Train map"), Color(0xFFD7F2F7), Modifier.weight(1f)) { nav.open(Route.Map()) }
                 Service(Icons.Default.Alarm, t("Alarms"), Color(0xFFFFE8CC), Modifier.weight(1f)) { nav.open(Route.Alarms) }
+                Service(Icons.Default.Search, t("Seats on all trains"), Color(0xFFCDEFD8), Modifier.weight(1f)) { nav.open(Route.SeatsAll()) }
+                Service(Icons.Default.Star, t("Special trains"), Color(0xFFFCE4EC), Modifier.weight(1f)) { nav.open(Route.Specials) }
+                Service(Icons.Default.AutoAwesome, t("Ask AI"), Color(0xFFEDE7F6), Modifier.weight(1f)) { nav.open(Route.Assistant) }
+                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
             }
@@ -269,7 +279,7 @@ private fun StationRow(icon: ImageVector, value: Pair<String, String>?, hint: St
 private fun Service(icon: ImageVector, label: String, bg: Color, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).background(bg, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color(0xFF26324D))
+            Icon(icon, null, tint = Color(0xFF1A237E))
         }
         Spacer(Modifier.height(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2)

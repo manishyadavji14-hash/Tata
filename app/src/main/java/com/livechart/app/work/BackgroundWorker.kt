@@ -34,6 +34,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun doWork(): Result {
         val store = LocalStore(applicationContext)
+        if (LiveWidget.ids(applicationContext).isNotEmpty()) LiveWidget.refreshAll(applicationContext)
         if (!store.notifications) return Result.success()
         val hi = store.language == "hi"
         fun t(s: String) = Lang.t(hi, s)
@@ -64,6 +65,9 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         // 2) Station alarms run in AlarmService (works with the screen off); make sure it is running.
         AlarmService.sync(applicationContext)
 
+        // 4) Daily: new special trains, and cancellation/diversion changes for trains you follow.
+        runCatching { checkAlerts(store, hi) }
+
         // 3) Journey reminders: ~1 hour before departure from the boarding station.
         if (store.journeyReminders) {
             val updated = store.journeys().map { j ->
@@ -88,5 +92,49 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(updated)
         }
         return Result.success()
+    }
+
+    private suspend fun checkAlerts(store: LocalStore, hi: Boolean) {
+        fun t(x: String) = Lang.t(hi, x)
+        val prefs = applicationContext.getSharedPreferences("train_alerts", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("lastDaily", 0L) < 6 * 3600_000L) return
+        prefs.edit().putLong("lastDaily", now).apply()
+
+        val irctc = IrctcClient(applicationContext)
+        runCatching { irctc.trainList(force = true) }
+        val fresh = irctc.lastNewSpecials
+        if (fresh.isNotEmpty()) {
+            Notifier.show(
+                applicationContext, "specials".hashCode(), Notifier.CHANNEL_ALERTS,
+                "${fresh.size} " + t("new special trains"),
+                fresh.take(6).joinToString("\n") { "${it.number} ${it.name}" },
+                mapOf("open" to "specials", "trainNo" to "-"),
+            )
+        }
+
+        val follow = (store.favourites + store.journeys().map { it.trainNo } + store.alarms().filter { it.active }.map { it.trainNo } +
+            store.searches().filter { it.kind == "train" }.map { it.a }).distinct().take(25)
+        val ntes = NtesClient()
+        for (no in follow) {
+            val old = com.livechart.app.data.TrainAlerts.cached(applicationContext, no)
+            val e = com.livechart.app.data.TrainAlerts.get(applicationContext, ntes, no, force = true) ?: continue
+            if (e.isProblem && (old == null || old.kind != e.kind || old.lines != e.lines)) {
+                Notifier.show(
+                    applicationContext, ("excp$no").hashCode(), Notifier.CHANNEL_ALERTS,
+                    "$no: " + t(kindLabel(e.kind)), e.lines.take(3).joinToString("\n"),
+                    mapOf("open" to "live", "trainNo" to no),
+                )
+            }
+        }
+    }
+
+    private fun kindLabel(k: com.livechart.app.data.ExcpKind) = when (k) {
+        com.livechart.app.data.ExcpKind.Cancelled -> "Train cancelled"
+        com.livechart.app.data.ExcpKind.PartlyCancelled -> "Partly cancelled"
+        com.livechart.app.data.ExcpKind.Diverted -> "Train diverted"
+        com.livechart.app.data.ExcpKind.Rescheduled -> "Train rescheduled"
+        com.livechart.app.data.ExcpKind.Changed -> "Schedule changed"
+        com.livechart.app.data.ExcpKind.Normal -> "Running normally"
     }
 }

@@ -12,8 +12,10 @@ android {
         applicationId = "com.livechart.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.9.0"
+        versionCode = 12
+        versionName = "3.0.0"
+        // The on-device AI engine only ships 64-bit ARM code to keep the APK small.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     signingConfigs {
@@ -65,4 +67,5 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("com.google.mediapipe:tasks-genai:0.10.35")
 }

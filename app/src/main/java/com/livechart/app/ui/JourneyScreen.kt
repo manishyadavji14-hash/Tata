@@ -53,7 +53,7 @@ private enum class SeatFilter { All, Whole, Part, Booked, Unknown }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResultScreen(vm: AppViewModel, r: ChartResult) {
+fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
     BackHandler { vm.clearResult() }
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -98,13 +98,21 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult) {
                         )
                     }
                 },
-                actions = { IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh")) } },
+                actions = {
+                    FilledTonalButton(onClick = onAsk, contentPadding = PaddingValues(horizontal = 10.dp)) { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Ask AI")) }
+                    IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh")) }
+                },
             )
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (vm.loading) {
+                LinearProgressIndicator(progress = { vm.loadProgress.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text(t(vm.loadProgress.retry ?: vm.loadProgress.message), Modifier.padding(horizontal = 14.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+                    color = if (vm.loadProgress.retry != null) PartTint else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             ChartStrip(vm, r) { info = true }
+            TrainAlertBanner(r.composition.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
                 TabItem(tab == 0, t("Overview"), Icons.Default.Insights, null) { tab = 0 }
                 TabItem(tab == 1, t("Paths"), Icons.Default.AltRoute, paths.size) { tab = 1 }
@@ -213,7 +221,14 @@ private fun ChartStrip(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
                     (c.nextRemote?.let { " · ${t("next chart at")} $it" } ?: ""),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (r.failedClasses.isNotEmpty()) Text("${t("Could not load")}: ${r.failedClasses.joinToString()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            if (r.failedClasses.isNotEmpty()) Surface(color = BookedTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = BookedTint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${t("Not loaded after 3 tries")}: ${r.failedClasses.joinToString()}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = BookedTint)
+                    TextButton(onClick = { vm.retryFailed() }, enabled = !vm.loading) { Text(t("Retry these")) }
+                }
+            }
         }
     }
 }

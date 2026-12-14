@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.TripOrigin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,7 +56,7 @@ private val COMMON_CLASSES = listOf("SL", "3E", "3A", "2A", "1A", "CC", "EC", "2
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen(vm: AppViewModel) {
+fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
     var pickBoarding by remember { mutableStateOf(false) }
     var pickDest by remember { mutableStateOf(false) }
     var pickDate by remember { mutableStateOf(false) }
@@ -164,6 +165,10 @@ fun SearchScreen(vm: AppViewModel) {
             } else {
                 Text(t("Find vacant seats"))
             }
+        }
+
+        androidx.compose.material3.OutlinedButton(onClick = { onAllTrains() }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(Icons.Default.Search, null); Spacer(Modifier.size(8.dp)); Text(t("Search all trains between two stations"))
         }
 
         vm.error?.let {

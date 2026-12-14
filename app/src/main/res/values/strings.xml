@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Livechart</string>
+    <string name="widget_desc">Live running status of a train</string>
 </resources>

@@ -40,7 +40,40 @@ class IrctcClient(context: Context) {
     private fun isBlocked(r: HttpResult) =
         r.status == 403 || r.status < 0 || r.body.contains("Access Denied", ignoreCase = true)
 
+    /** Called before each retry with (attempt 1..3, reason), so screens can show "Retrying (1 of 3)…". */
+    @Volatile
+    var onRetry: ((Int, String) -> Unit)? = null
+
+    /**
+     * Up to 3 retries (4 attempts) with 1.5 s, 3 s, 6 s waits for network errors,
+     * timeouts, empty or non-JSON replies and HTTP 5xx. A 403 from IRCTC's firewall
+     * or a real IRCTC message ("Chart not prepared") is not retried.
+     */
     private suspend fun send(method: String, path: String, extraHeaders: Map<String, String>, body: String?): String {
+        var last: IrctcException? = null
+        for (attempt in 0..3) {
+            if (attempt > 0) {
+                onRetry?.invoke(attempt, last?.message ?: "")
+                kotlinx.coroutines.delay(1500L shl (attempt - 1))
+            }
+            try {
+                val text = sendOnce(method, path, extraHeaders, body)
+                val t = text.trimStart()
+                if (t.isEmpty() || (!t.startsWith("{") && !t.startsWith("[") && !t.startsWith("\""))) {
+                    last = IrctcException("IRCTC sent an unexpected reply. Try again in a minute.")
+                    continue
+                }
+                return text
+            } catch (e: RetryableException) {
+                last = IrctcException(e.message ?: "IRCTC is slow to respond.")
+            }
+        }
+        throw last ?: IrctcException("Could not reach IRCTC.")
+    }
+
+    private class RetryableException(msg: String) : Exception(msg)
+
+    private suspend fun sendOnce(method: String, path: String, extraHeaders: Map<String, String>, body: String?): String {
         val url = BASE + path
         val headers = buildMap {
             put("Accept", "application/json, text/plain, */*")
@@ -60,10 +93,11 @@ class IrctcClient(context: Context) {
             result = try {
                 bridge.fetch(method, url, headers, body)
             } catch (e: Exception) {
-                throw IrctcException("Could not reach IRCTC. Check your internet connection and try again.")
+                throw RetryableException("Could not reach IRCTC. Check your internet connection and try again.")
             }
         }
         val r = result!!
+        if (r.status >= 500 || r.status < 0) throw RetryableException("IRCTC is slow to respond (HTTP ${r.status}).")
         if (isBlocked(r)) {
             throw IrctcException(
                 "IRCTC refused the request (HTTP ${r.status}). IRCTC only allows Indian networks: " +
@@ -103,9 +137,10 @@ class IrctcClient(context: Context) {
 
     private val trainListFile = File(appContext.filesDir, "train_list.txt")
 
-    suspend fun trainList(): List<TrainListItem> {
+    /** Train list, refreshed at most every 20 hours so new special trains show up daily. */
+    suspend fun trainList(force: Boolean = false): List<TrainListItem> {
         val cached = withContext(Dispatchers.IO) {
-            if (trainListFile.exists() && System.currentTimeMillis() - trainListFile.lastModified() < 7L * 24 * 3600 * 1000) {
+            if (!force && trainListFile.exists() && System.currentTimeMillis() - trainListFile.lastModified() < 20L * 3600 * 1000) {
                 trainListFile.readText()
             } else null
         }
@@ -117,8 +152,15 @@ class IrctcClient(context: Context) {
             val no = m.groupValues[1]
             if (no !in out) out[no] = TrainListItem(no, m.groupValues[2].trim())
         }
-        return out.values.toList()
+        val list = out.values.toList()
+        if (cached == null) runCatching { lastNewSpecials = TrainAlerts.updateSpecials(appContext, list) }
+        return list
     }
+
+    /** Special trains that appeared in the latest download. */
+    @Volatile
+    var lastNewSpecials: List<TrainListItem> = emptyList()
+        private set
 
     // ---------------------------------------------------------------- schedule
 

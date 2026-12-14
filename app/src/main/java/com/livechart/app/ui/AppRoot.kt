@@ -34,6 +34,9 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
             is Route.Speedometer -> SpeedometerScreen(nav)
             is Route.Legal -> LegalScreen(nav, top.kind)
             is Route.Alarms -> AlarmsScreen(nav, chart)
+            is Route.Specials -> SpecialTrainsScreen(nav, chart)
+            is Route.SeatsAll -> AllTrainsSeatsScreen(nav, chart, top)
+            is Route.Assistant -> AssistantScreen(nav, chart)
             is Route.Map -> MapScreen(nav, chart, top)
             null -> Tabs(nav, chart)
         }
@@ -66,7 +69,14 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
                 Tab.Live -> LiveTab(nav, chart)
                 Tab.Seats -> {
                     val r = chart.result
-                    if (r == null) SearchScreen(chart) else ResultScreen(chart, r)
+                    if (chart.loading && r == null) {
+                        val st = chart.schedule?.stations.orEmpty()
+                        ChartLoadingScreen(
+                            "${chart.trainNo} · ${chart.boarding ?: ""} → ${chart.destination ?: ""}",
+                            chart.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale.ENGLISH)),
+                            chart.loadProgress,
+                        ) { chart.cancelLoad() }
+                    } else if (r == null) SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) } else ResultScreen(chart, r) { nav.open(Route.Assistant) }
                 }
                 Tab.Pnr -> PnrTab(nav, chart)
                 Tab.Trips -> TripsTab(nav, chart)

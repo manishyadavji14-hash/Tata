@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
@@ -325,6 +326,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text(if (vm.tracking) t("Stop notification tracking") else t("Track in notification bar")) }, onClick = { menu = false; vm.toggleTracking() })
+                        DropdownMenuItem(text = { Text(t("Add to home screen")) }, onClick = { menu = false; com.livechart.app.work.LiveWidget.requestPin(ctx, route.trainNo) })
                         DropdownMenuItem(text = { Text(t("Run history (past days)")) }, onClick = { menu = false; showHistory = true })
                         DropdownMenuItem(text = { Text(t("Show raw data")) }, onClick = { menu = false; showRaw = true })
                     }
@@ -354,12 +356,14 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     PillChip(t("Share"), Icons.Default.Share) { shareText(ctx, shareStatus(route.trainNo, vm.trainName, s, pos)) }
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
+                TrainAlertBanner(route.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 val named = remember(vm.route, vm.extraNames) { vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v } }
                 val probably = remember(s, est, named, tick) { if (s != null && est != null) com.livechart.app.data.PassingTimes.probablyPassed(s, est, named) else null }
                 if (s != null && est != null) Timeline(s, est, named, alarmCodes, probably, Modifier.weight(1f), onStop = { stopAction = it })
+                if (s != null) HomeWidgetBanner(route.trainNo)
                 if (s != null && est != null) SummaryPanel(s, est, probably, vm.updatedAt, vm.loading) { vm.refresh() }
             }
         }
@@ -395,6 +399,33 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     }
 
 
+}
+
+/** "Track on Home Screen" card that adds a live widget for this train. */
+@Composable
+private fun HomeWidgetBanner(trainNo: String) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("widgets", android.content.Context.MODE_PRIVATE) }
+    var hidden by remember { mutableStateOf(prefs.getBoolean("hideBanner", false) || trainNo in com.livechart.app.work.LiveWidget.pinnedTrains(ctx)) }
+    if (hidden) return
+    val noPin = t("Your launcher cannot add widgets from apps. Long-press the home screen → Widgets → Livechart.")
+    Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Widgets, null, tint = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.size(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(t("Track on Home Screen"), fontWeight = FontWeight.Bold)
+                Text(t("Widget auto-updates the live location"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = {
+                if (!com.livechart.app.work.LiveWidget.requestPin(ctx, trainNo)) android.widget.Toast.makeText(ctx, noPin, android.widget.Toast.LENGTH_LONG).show()
+                hidden = true
+            }) { Text(t("Add")) }
+            IconButton(onClick = { prefs.edit().putBoolean("hideBanner", true).apply(); hidden = true }) { Icon(Icons.Default.Close, t("Close")) }
+        }
+    }
 }
 
 private fun shareStatus(no: String, name: String, s: LiveStatus?, p: TrainPosition?): String {

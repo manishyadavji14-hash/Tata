@@ -161,6 +161,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             updatedAt = System.currentTimeMillis()
             error = null
             if (tracking) postTracking(st)
+            com.livechart.app.work.LiveWidget.pushStatus(getApplication(), st)
         } catch (e: Exception) {
             if (!quiet || status == null) error = msg(e)
         } finally {

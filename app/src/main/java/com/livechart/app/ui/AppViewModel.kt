@@ -127,6 +127,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var autoJob: Job? = null
     private var scheduleJob: Job? = null
 
+    fun refreshTrainList() {
+        viewModelScope.launch { runCatching { trainList = client.trainList(force = true) } }
+    }
+
     fun ensureTrainList() {
         if (trainList.isNotEmpty()) return
         viewModelScope.launch { runCatching { trainList = client.trainList() } }
@@ -212,7 +216,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("trainNo", trainNo).putString("boarding", b).putString("destination", d)
             .putString("homeClass", homeClass).apply()
         rememberJourney(s, bi, di)
-        viewModelScope.launch { fetch(s, bi, di) }
+        fetchJob = viewModelScope.launch { fetch(s, bi, di) }
+    }
+
+    private var fetchJob: Job? = null
+
+    fun cancelLoad() {
+        fetchJob?.cancel()
+        loading = false
     }
 
     private fun rememberJourney(s: Schedule, bi: Int, di: Int) {
@@ -282,87 +293,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         autoJob = null
     }
 
+    /** Live step-by-step progress for the loading screen. */
+    var loadProgress by mutableStateOf(LoadProgress())
+        private set
+    /** Raw rows of the current chart, kept so failed classes can be retried and merged. */
+    private var lastRead: ChartRead? = null
+
+    /** Re-reads only the classes that failed and merges them into the result. */
+    fun retryFailed() {
+        val r = result ?: return
+        val prev = lastRead ?: return
+        if (r.failedClasses.isEmpty() || loading) return
+        viewModelScope.launch {
+            loading = true
+            error = null
+            try {
+                val again = ChartEngine.read(client, trainNo, date, r.code(r.boardIdx), r.chartType, r.failedClasses.toSet(), prev.composition) { loadProgress = it }
+                val merged = prev.copy(rows = prev.rows + again.rows, failedClasses = again.failedClasses)
+                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true)
+            } catch (e: Exception) {
+                error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    private suspend fun publish(s: Schedule, bi: Int, di: Int, read: ChartRead, saveHistory: Boolean) {
+        lastRead = read
+        loadProgress = loadProgress.copy(step = 4, percent = 95, message = "Computing journey paths")
+        val (vacancies, skipped) = ChartEngine.vacancies(read, s)
+        val comp = read.composition
+        val boardCode = s.stations[bi].code
+        val now = System.currentTimeMillis()
+        val hist = if (saveHistory) history.add(
+            trainNo, comp.trainStartDate, boardCode,
+            Snapshot(now, read.chartType, comp.remote, vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
+        ) else result?.history.orEmpty()
+        val classes = comp.coaches.map { it.cls }.distinct()
+        val home = homeClass?.takeIf { it in classes }
+        result = ChartResult(
+            schedule = s, composition = comp, boardIdx = bi, destIdx = di, chartType = read.chartType, homeClass = home,
+            vacancies = vacancies,
+            fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
+            partialSeats = Planner.partialSeats(vacancies, bi, di),
+            plans = Planner.planOptions(vacancies, bi, di, home),
+            fetchedAt = now, skippedRows = skipped, failedClasses = read.failedClasses, history = hist,
+        )
+        loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
+    }
+
     private suspend fun fetch(s: Schedule, bi: Int, di: Int) {
         if (loading) return
         loading = true
         coachCharts = emptyMap()
         coachErrors = emptyMap()
         error = null
+        loadProgress = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
         try {
-            val boardCode = s.stations[bi].code
-            progress = "Checking chart status…"
-            val comp = client.composition(trainNo, date.toString(), boardCode)
-            val chartType = when (chartChoice) {
-                1 -> 1
-                2 -> 2
-                else -> if (comp.chartTwoDate != null) 2 else 1
+            val read = ChartEngine.read(client, trainNo, date, s.stations[bi].code, chartChoice) { loadProgress = it; progress = it.message }
+            if (read.rows.isEmpty() && read.failedClasses.size == read.composition.coaches.map { it.cls }.distinct().size) {
+                throw IrctcException("IRCTC did not return vacancy data after 3 retries. The chart may not be ready yet; tap Retry.")
             }
-            val classes = comp.coaches.map { it.cls }.distinct()
-            val failed = ArrayList<String>()
-            val gate = Semaphore(3)
-            var done = 0
-            progress = "Scanning ${classes.size} classes, ${comp.coaches.size} coaches…"
-            val rows: List<VacantRow> = kotlinx.coroutines.coroutineScope {
-                classes.map { cls ->
-                    async {
-                        gate.withPermit {
-                            val r = try {
-                                client.vacantBerths(trainNo, boardCode, comp, cls, chartType)
-                            } catch (e: IrctcException) {
-                                // "No vacant berth" style replies just mean zero rows.
-                                if (e.message?.contains("vacant", ignoreCase = true) != true) synchronized(failed) { failed.add(cls) }
-                                emptyList()
-                            } catch (e: Exception) {
-                                synchronized(failed) { failed.add(cls) }
-                                emptyList()
-                            }
-                            done++
-                            progress = "Scanned $done of ${classes.size} classes…"
-                            r
-                        }
-                    }
-                }.awaitAll().flatten()
-            }
-            if (rows.isEmpty() && failed.size == classes.size) {
-                throw IrctcException("IRCTC did not return vacancy data. The chart may not be ready yet; try again shortly.")
-            }
-
-            val stationIndex = HashMap<String, Int>()
-            s.stations.forEachIndexed { i, st -> stationIndex.putIfAbsent(st.code, i) }
-            val coachPos = comp.coaches.associate { "${it.cls}|${it.name}" to it.positionFromEngine }
-            // Coach names are unique within a class but can repeat across classes; only
-            // re-tag rows whose coach name belongs to exactly one class.
-            val coachClass = comp.coaches.groupBy { it.name }.filterValues { list -> list.map { it.cls }.distinct().size == 1 }
-                .mapValues { it.value.first().cls }
-            val clean = Planner.normalizeRows(rows, coachClass)
-            val (vacancies, skipped) = Planner.buildVacancies(clean, stationIndex, coachPos)
-
-            val now = System.currentTimeMillis()
-            val snapshot = Snapshot(
-                fetchedAt = now,
-                chartType = chartType,
-                remote = comp.remote,
-                segments = vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet(),
-            )
-            val hist = history.add(trainNo, comp.trainStartDate, boardCode, snapshot)
-            val home = homeClass?.takeIf { it in classes }
-
-            result = ChartResult(
-                schedule = s,
-                composition = comp,
-                boardIdx = bi,
-                destIdx = di,
-                chartType = chartType,
-                homeClass = home,
-                vacancies = vacancies,
-                fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
-                partialSeats = Planner.partialSeats(vacancies, bi, di),
-                plans = Planner.planOptions(vacancies, bi, di, home),
-                fetchedAt = now,
-                skippedRows = skipped,
-                failedClasses = failed.sorted(),
-                history = hist,
-            )
+            publish(s, bi, di, read, saveHistory = true)
         } catch (e: IrctcException) {
             error = e.message
         } catch (e: kotlinx.coroutines.CancellationException) {
