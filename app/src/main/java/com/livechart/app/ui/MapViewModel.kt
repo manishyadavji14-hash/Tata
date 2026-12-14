@@ -134,14 +134,43 @@ class MapViewModel : ViewModel() {
 
     fun stop() { ticker?.cancel(); ticker = null }
 
-    /** Called (debounced) whenever the map moves or zooms. */
-    fun onViewport(v: Viewport) {
+    /**
+     * True while a finger is on the map. Nothing is loaded or redrawn then, so pinch-zoom and panning stay smooth;
+     * trains load 2 seconds after the fingers lift and the map stops moving.
+     */
+    var touching = false
+        private set
+    private var pendingPublish = false
+    private var lastScanned: Viewport? = null
+    private var publishJob: Job? = null
+
+    fun onTouch(down: Boolean) {
+        if (touching == down) return
+        touching = down
+        if (down) {
+            scanJob?.cancel()
+            return
+        }
+        if (pendingPublish) publish()
+        val v = viewport ?: return
+        if (v != lastScanned) scheduleScan(SETTLE_MS)
+    }
+
+    /** Called whenever the map moves or zooms (many times per second while it moves). Cheap on purpose. */
+    fun onViewport(v: Viewport, first: Boolean = false) {
         viewport = v
-        publish()
+        scanJob?.cancel()
+        if (touching) return
+        // A fling keeps moving the map after the fingers lift: wait until it has been still for a while.
+        scheduleScan(if (first) 300L else SETTLE_MS)
+    }
+
+    private fun scheduleScan(waitMs: Long) {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
-            delay(700)
-            scan(v)
+            delay(waitMs)
+            val v = viewport ?: return@launch
+            if (!touching) scan(v)
         }
     }
 
@@ -182,8 +211,10 @@ class MapViewModel : ViewModel() {
                 .take(cap)
             fetchAll(todo, force)
             scanned = found.size
+            // Marked only when finished: a scan cut short by a new touch is redone when the fingers lift.
+            lastScanned = v
             publish()
-            if (trains.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
+            if (statusCache.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -263,29 +294,34 @@ class MapViewModel : ViewModel() {
         }
     }
 
-    /** Rebuild markers from the cache (also moves trains along by time). */
+    /** Rebuild markers from the cache (also moves trains along by time). Waits while the map is being touched. */
     private fun publish() {
-        val all = statusCache.values.mapNotNull { place(it.status, it.at) }
-        trains = when (filter) {
-            "fav" -> all.filter { it.trainNo in favourites }
-            "mine" -> all.filter { it.trainNo in mine || it.trainNo in favourites }
-            else -> all
+        if (touching) { pendingPublish = true; return }
+        pendingPublish = false
+        val f = filter
+        val fav = favourites
+        val my = mine
+        publishJob?.cancel()
+        publishJob = viewModelScope.launch {
+            // Placing every train is real work; keep it off the main thread.
+            val all = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { statusCache.values.mapNotNull { place(it.status, it.at) } }
+            if (touching) { pendingPublish = true; return@launch }
+            trains = when (f) {
+                "fav" -> all.filter { it.trainNo in fav }
+                "mine" -> all.filter { it.trainNo in my || it.trainNo in fav }
+                else -> all
+            }
         }
     }
 
     fun applyFilter(f: String) { filter = f; publish() }
 
     companion object {
+        /** How long the map must be still (fingers up) before trains in the new area are loaded. */
+        const val SETTLE_MS = 2000L
+
         /** Big junctions and terminals used when the map is zoomed out. */
-        val MAJOR = setOf(
-            "NDLS", "DLI", "NZM", "ANVT", "GZB", "HWH", "SDAH", "CSMT", "LTT", "MMCT", "BDTS", "MAS", "MS", "SBC", "YPR", "SC", "HYB", "KCG",
-            "BZA", "NGP", "ET", "BPL", "JHS", "CNB", "PRYJ", "DDU", "PNBE", "DNR", "LKO", "LJN", "GKP", "BSB", "ASN", "KGP", "BBS", "VSKP",
-            "RJY", "KZJ", "WL", "GTL", "DMM", "ERS", "TVC", "CBE", "ED", "SA", "JTJ", "KPD", "RU", "AJJ", "PUNE", "DD", "MMR", "BSL", "AK",
-            "NK", "BRC", "ADI", "ST", "RTM", "KOTA", "SWM", "JP", "AII", "MTJ", "AGC", "GWL", "TDL", "BKN", "BTI", "UMB", "LDH", "JUK", "JAT",
-            "MB", "BE", "SRE", "MTC", "HW", "DDN", "KYN", "IGP", "MAO", "UBL", "GNT", "TPTY", "MDU", "TEN", "CAPE", "MAQ", "CLT", "SRR", "PGT",
-            "RNC", "TATA", "BKSC", "DHN", "GAYA", "BJU", "MFP", "GHY", "NJP", "KIR", "MLDT", "BGP", "JBP", "KTE", "SGO", "R", "BSP", "DURG",
-            "G", "VGLJ", "RKMP", "AYM", "PRRB", "BINA", "UJN", "INDB", "NAD", "ABR", "PNU", "BME", "JU", "JSM", "BKN", "HSR", "RE", "FZR", "ASR", "PTK", "SVDK", "KLK", "CDG",
-        )
+        val MAJOR get() = StationDb.MAJOR
 
         /** Latitude/longitude of a train from its last NTES report, moved along by time. */
         fun place(s: LiveStatus, fetchedAt: Long = System.currentTimeMillis()): MapTrain? {

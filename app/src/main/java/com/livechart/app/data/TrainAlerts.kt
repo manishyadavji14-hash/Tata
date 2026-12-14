@@ -3,6 +3,9 @@ package com.livechart.app.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class ExcpKind { Normal, Cancelled, PartlyCancelled, Diverted, Rescheduled, Changed }
 
@@ -10,14 +13,65 @@ enum class ExcpKind { Normal, Cancelled, PartlyCancelled, Diverted, Rescheduled,
 data class TrainException(
     val trainNo: String,
     val kind: ExcpKind,
-    /** Readable lines, e.g. "Cancelled on 14-Dec-2026", "Diverted via ...". */
+    /** Raw lines from NTES, e.g. "SchDate: 15-Dec-2026 · ExcpMsg: [Train is Cancelled]". */
     val lines: List<String>,
     val checkedAt: Long,
 ) {
     val isProblem: Boolean get() = kind != ExcpKind.Normal
+
+    /** The lines as plain notices ("Train is Cancelled" + its dates). */
+    fun notices(): List<ExcpNotice> = lines.map { TrainAlerts.notice(it) }.distinctBy { it.text to it.dates }
+
+    /**
+     * Whether a cancellation covers the run that starts or reaches the boarding station on one of `days`.
+     * NTES lists the dates it applies to; a notice without dates is taken to apply to every run.
+     */
+    fun cancelledFor(vararg days: LocalDate?): Boolean {
+        if (kind != ExcpKind.Cancelled) return false
+        val ns = notices().filter { it.text.contains("cancel", true) }.ifEmpty { notices() }
+        if (ns.isEmpty() || ns.any { it.dates.isEmpty() }) return true
+        val wanted = days.filterNotNull()
+        if (wanted.isEmpty()) return true
+        return ns.any { n -> n.dates.any { it in wanted } }
+    }
+
+    /** Dates NTES names in its notices (sorted), e.g. the days a train is cancelled. */
+    fun dates(): List<LocalDate> = notices().flatMap { it.dates }.distinct().sorted()
+}
+
+/** One notice: what happens and on which dates. */
+data class ExcpNotice(val text: String, val dates: List<LocalDate>) {
+    fun readable(): String {
+        val f = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+        return if (dates.isEmpty()) text else "$text · " + dates.joinToString(", ") { it.format(f) }
+    }
 }
 
 object TrainAlerts {
+
+    private val dateRx = Regex("""\b\d{1,2}-[A-Za-z]{3}-\d{4}\b""")
+
+    /**
+     * Turns a raw NTES line such as "SchDate: 15-Dec-2026 · ExcpMsg: [Train is Cancelled]" into
+     * "Train is Cancelled" with the date 15 Dec 2026. Field names and brackets are dropped.
+     */
+    fun notice(line: String): ExcpNotice {
+        val dates = dateRx.findAll(line).mapNotNull { TimeUtil.parseNtesDate(it.value) }.distinct().toList()
+        val values = line.split(" · ").mapNotNull { part ->
+            val i = part.indexOf(": ")
+            val key = if (i > 0) part.substring(0, i).trim() else ""
+            val v = (if (i > 0) part.substring(i + 2) else part).trim().removePrefix("[").removeSuffix("]").trim()
+            when {
+                v.isEmpty() || v == "null" -> null
+                dateRx.matches(v) || key.contains("date", true) -> null
+                key.equals("TrainNo", true) || key.equals("TrainNumber", true) -> null
+                key.isNotEmpty() && v.all { it.isDigit() } -> null
+                else -> v
+            }
+        }.distinct()
+        val text = values.joinToString(" · ").ifEmpty { dateRx.replace(line, "").trim(' ', '·', ':') }.ifEmpty { line }
+        return ExcpNotice(text, dates)
+    }
 
     /**
      * NTES returns "No Exceptional Details found…" in AlertMsg when the train runs

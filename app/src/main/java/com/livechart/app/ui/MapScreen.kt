@@ -83,6 +83,19 @@ private fun delayColor(d: Int?): Int = when {
 
 private val FAV_GOLD = 0xFFFFB300.toInt()
 
+/** MapView that says when a finger first touches it and when the last finger lifts. */
+private class GestureMapView(ctx: Context) : MapView(ctx) {
+    var onTouchChange: ((Boolean) -> Unit)? = null
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_POINTER_DOWN -> onTouchChange?.invoke(true)
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> onTouchChange?.invoke(false)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+}
+
 /** Stop dot (passed = blue, upcoming = white ring) or a flag with the name for the destination. */
 private fun stopIcon(ctx: Context, passed: Boolean, dest: Boolean, label: String?, selected: Boolean): BitmapDrawable {
     val key = "stop|$passed|$dest|$label|$selected"
@@ -166,7 +179,7 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
     DisposableEffect(Unit) { onDispose { vm.stop() } }
 
     val mapView = remember {
-        MapView(ctx).apply {
+        GestureMapView(ctx).apply {
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 4.0
@@ -183,19 +196,24 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
             controller.setCenter(start?.let { GeoPoint(it.first, it.second) } ?: GeoPoint(25.4, 81.8))
         }
     }
-    // Report the visible area whenever the map moves or zooms.
+    // Small train badges when zoomed out. Changes only when the zoom crosses the line, not on every frame.
+    var compact by remember { mutableStateOf(mapView.zoomLevelDouble < 7.5) }
+    // Report the visible area whenever the map moves or zooms, and when fingers touch or leave it.
     DisposableEffect(mapView) {
-        fun report() {
+        fun report(first: Boolean = false) {
             val bb = mapView.boundingBox
-            vm.onViewport(Viewport(bb.latSouth, bb.latNorth, bb.lonWest, bb.lonEast, mapView.zoomLevelDouble))
+            val z = mapView.zoomLevelDouble
+            if ((z < 7.5) != compact) compact = z < 7.5
+            vm.onViewport(Viewport(bb.latSouth, bb.latNorth, bb.lonWest, bb.lonEast, z), first)
         }
         val l = object : org.osmdroid.events.MapListener {
             override fun onScroll(event: org.osmdroid.events.ScrollEvent?): Boolean { report(); return false }
             override fun onZoom(event: org.osmdroid.events.ZoomEvent?): Boolean { report(); return false }
         }
         mapView.addMapListener(l)
-        mapView.post { report() }
-        onDispose { mapView.removeMapListener(l) }
+        mapView.onTouchChange = { down -> vm.onTouch(down) }
+        mapView.post { report(first = true) }
+        onDispose { mapView.removeMapListener(l); mapView.onTouchChange = null }
     }
     val railOverlay = remember {
         TilesOverlay(org.osmdroid.tileprovider.MapTileProviderBasic(ctx, RAILWAYS), ctx).apply { loadingBackgroundColor = android.graphics.Color.TRANSPARENT }
@@ -211,6 +229,63 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs); mapView.onDetach() }
+    }
+
+    // Redraw the map only when what is drawn changes (new positions every 20 s, a selection, a layer switch),
+    // never on every frame of a pan or zoom.
+    val trainMarkers = remember { HashMap<String, Marker>() }
+    LaunchedEffect(vm.trains, selected, vm.routes, nav.favourites, satellite, rails, selectedStop, myLoc, compact) {
+        val mv = mapView
+        val wanted = if (satellite) SATELLITE else TileSourceFactory.MAPNIK
+        if (mv.tileProvider.tileSource.name() != wanted.name()) mv.setTileSource(wanted)
+        mv.overlays.clear()
+        if (rails) mv.overlays.add(railOverlay)
+        myLoc?.let { mv.overlays.add(it) }
+        val sel = vm.trains.firstOrNull { it.trainNo == selected }
+        if (sel != null) {
+            // Route through every station (halts + passing) when loaded, else through halts only.
+            val pts = vm.routes[sel.trainNo]?.takeIf { it.size > 1 }?.map { Triple(it.wtt, it.lat, it.lon) }
+                ?: sel.stops.map { Triple(it.wtt, it.lat, it.lon) }
+            val here = GeoPoint(sel.lat, sel.lon)
+            val done = pts.filter { it.first <= sel.lastWtt }.map { GeoPoint(it.second, it.third) } + here
+            val ahead = listOf(here) + pts.filter { it.first > sel.lastWtt }.map { GeoPoint(it.second, it.third) }
+            if (done.size > 1) mv.overlays.add(Polyline(mv).apply {
+                setPoints(done); outlinePaint.color = 0xFF2962FF.toInt(); outlinePaint.strokeWidth = 11f; outlinePaint.strokeCap = Paint.Cap.ROUND
+            })
+            if (ahead.size > 1) {
+                mv.overlays.add(Polyline(mv).apply { setPoints(ahead); outlinePaint.color = 0x55000000; outlinePaint.strokeWidth = 14f; outlinePaint.strokeCap = Paint.Cap.ROUND })
+                mv.overlays.add(Polyline(mv).apply {
+                    setPoints(ahead); outlinePaint.color = 0xFFFF6D00.toInt(); outlinePaint.strokeWidth = 9f; outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(28f, 14f), 0f)
+                })
+            }
+            sel.stops.forEach { st ->
+                mv.overlays.add(Marker(mv).apply {
+                    position = GeoPoint(st.lat, st.lon)
+                    icon = stopIcon(ctx, st.passed, st.isDest, if (st.isDest) st.name else null, st.code == selectedStop)
+                    setAnchor(Marker.ANCHOR_CENTER, if (st.isDest) Marker.ANCHOR_BOTTOM else Marker.ANCHOR_CENTER)
+                    setOnMarkerClickListener { _, _ -> selectedStop = st.code; true }
+                    infoWindow = null
+                })
+            }
+        }
+        // Favourites and the selected train are drawn last so they sit on top.
+        val shown = HashSet<String>()
+        vm.trains.sortedBy { (if (it.trainNo == selected) 2 else 0) + (if (it.trainNo in nav.favourites) 1 else 0) }.forEach { tr ->
+            shown += tr.trainNo
+            // Markers are kept and moved, not rebuilt, so a refresh does not stutter.
+            val m = trainMarkers.getOrPut(tr.trainNo) { Marker(mv).apply { setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); infoWindow = null } }
+            m.position = GeoPoint(tr.lat, tr.lon)
+            m.icon = trainIcon(ctx, tr.trainNo, delayColor(tr.delayMin), tr.trainNo == selected, tr.trainNo in nav.favourites, compact)
+            m.setOnMarkerClickListener { _, _ -> selected = tr.trainNo; true }
+            mv.overlays.add(m)
+        }
+        trainMarkers.keys.retainAll(shown)
+        if (!centred && route.focusTrain != null) vm.trains.firstOrNull { it.trainNo == route.focusTrain }?.let { f ->
+            centred = true
+            mv.post { mv.controller.setZoom(11.0); mv.controller.setCenter(GeoPoint(f.lat, f.lon)) }
+        }
+        mv.invalidate()
     }
 
     Scaffold(topBar = {
@@ -229,57 +304,7 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
         )
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize()) { mv ->
-                val wanted = if (satellite) SATELLITE else TileSourceFactory.MAPNIK
-                if (mv.tileProvider.tileSource.name() != wanted.name()) mv.setTileSource(wanted)
-                mv.overlays.clear()
-                if (rails) mv.overlays.add(railOverlay)
-                myLoc?.let { mv.overlays.add(it) }
-                val sel = vm.trains.firstOrNull { it.trainNo == selected }
-                if (sel != null) {
-                    // Route through every station (halts + passing) when loaded, else through halts only.
-                    val pts = vm.routes[sel.trainNo]?.takeIf { it.size > 1 }?.map { Triple(it.wtt, it.lat, it.lon) }
-                        ?: sel.stops.map { Triple(it.wtt, it.lat, it.lon) }
-                    val here = GeoPoint(sel.lat, sel.lon)
-                    val done = pts.filter { it.first <= sel.lastWtt }.map { GeoPoint(it.second, it.third) } + here
-                    val ahead = listOf(here) + pts.filter { it.first > sel.lastWtt }.map { GeoPoint(it.second, it.third) }
-                    if (done.size > 1) mv.overlays.add(Polyline(mv).apply {
-                        setPoints(done); outlinePaint.color = 0xFF2962FF.toInt(); outlinePaint.strokeWidth = 11f; outlinePaint.strokeCap = Paint.Cap.ROUND
-                    })
-                    if (ahead.size > 1) {
-                        mv.overlays.add(Polyline(mv).apply { setPoints(ahead); outlinePaint.color = 0x55000000; outlinePaint.strokeWidth = 14f; outlinePaint.strokeCap = Paint.Cap.ROUND })
-                        mv.overlays.add(Polyline(mv).apply {
-                            setPoints(ahead); outlinePaint.color = 0xFFFF6D00.toInt(); outlinePaint.strokeWidth = 9f; outlinePaint.strokeCap = Paint.Cap.ROUND
-                            outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(28f, 14f), 0f)
-                        })
-                    }
-                    sel.stops.forEach { st ->
-                        mv.overlays.add(Marker(mv).apply {
-                            position = GeoPoint(st.lat, st.lon)
-                            icon = stopIcon(ctx, st.passed, st.isDest, if (st.isDest) st.name else null, st.code == selectedStop)
-                            setAnchor(Marker.ANCHOR_CENTER, if (st.isDest) Marker.ANCHOR_BOTTOM else Marker.ANCHOR_CENTER)
-                            setOnMarkerClickListener { _, _ -> selectedStop = st.code; true }
-                            infoWindow = null
-                        })
-                    }
-                }
-                val compact = mv.zoomLevelDouble < 7.5
-                // Favourites and the selected train are drawn last so they sit on top.
-                vm.trains.sortedBy { (if (it.trainNo == selected) 2 else 0) + (if (it.trainNo in nav.favourites) 1 else 0) }.forEach { tr ->
-                    mv.overlays.add(Marker(mv).apply {
-                        position = GeoPoint(tr.lat, tr.lon)
-                        icon = trainIcon(ctx, tr.trainNo, delayColor(tr.delayMin), tr.trainNo == selected, tr.trainNo in nav.favourites, compact)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        setOnMarkerClickListener { _, _ -> selected = tr.trainNo; true }
-                        infoWindow = null
-                    })
-                }
-                if (!centred && route.focusTrain != null) vm.trains.firstOrNull { it.trainNo == route.focusTrain }?.let { f ->
-                    centred = true
-                    mv.post { mv.controller.setZoom(11.0); mv.controller.setCenter(GeoPoint(f.lat, f.lon)) }
-                }
-                mv.invalidate()
-            }
+            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 
             // Top-left controls
             Column(Modifier.align(Alignment.TopStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

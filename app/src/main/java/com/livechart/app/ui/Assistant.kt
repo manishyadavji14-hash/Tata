@@ -201,7 +201,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                                 }
                                 if (m.actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     m.actions.forEach { a ->
-                                        Button(onClick = { runAction(a) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.inverseSurface)) {
+                                        Button(onClick = { runAction(a) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface)) {
                                             Icon(when (a) { is AiAction.SeatsAll -> Icons.Default.AirlineSeatReclineNormal; is AiAction.Live -> Icons.Default.Train; is AiAction.Seats -> Icons.Default.EventSeat }, null, Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp)); Text(t(a.label), style = MaterialTheme.typography.labelMedium)
                                         }

@@ -64,7 +64,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var trainNo by mutableStateOf(prefs.getString("trainNo", "") ?: "")
         private set
-    var date by mutableStateOf(LocalDate.now())
+    var date by mutableStateOf(todayIst())
     var boarding by mutableStateOf<String?>(prefs.getString("boarding", null))
     var destination by mutableStateOf<String?>(prefs.getString("destination", null))
     var homeClass by mutableStateOf<String?>(prefs.getString("homeClass", null))
@@ -190,6 +190,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val codes = s.stations.map { it.code }
                 if (boarding !in codes) boarding = null
                 if (destination !in codes) destination = null
+                // Start from the user's journey (the two stations picked last anywhere in the app) when this train serves them.
+                if (boarding == null || destination == null) {
+                    val jf = store.lastFrom?.first
+                    val jt = store.lastTo?.first
+                    val fi = codes.indexOf(jf)
+                    val di0 = codes.indexOf(destination)
+                    if (boarding == null && fi >= 0 && (di0 < 0 || fi < di0)) boarding = jf
+                    val bi = codes.indexOf(boarding)
+                    val ti = codes.indexOf(jt)
+                    if (destination == null && ti >= 0 && ti > bi) destination = jt
+                }
                 if (autoSearch && boarding != null && destination != null) search()
             } catch (e: IrctcException) {
                 scheduleError = e.message
@@ -219,6 +230,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString("trainNo", trainNo).putString("boarding", b).putString("destination", d)
             .putString("homeClass", homeClass).apply()
+        fun named(i: Int) = s.stations[i].code to (com.livechart.app.data.StationDb.name(s.stations[i].code) ?: com.livechart.app.data.StationDb.titleCase(s.stations[i].name))
+        store.lastFrom = named(bi)
+        store.lastTo = named(di)
         rememberJourney(s, bi, di)
         fetchJob = viewModelScope.launch { fetch(s, bi, di) }
     }

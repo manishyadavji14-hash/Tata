@@ -43,28 +43,36 @@ fun excpLabel(k: ExcpKind) = when (k) {
     ExcpKind.Normal -> "Running normally"
 }
 
-/** Loads (cached 3 h) and shows a coloured banner when a train is cancelled, diverted or rescheduled. */
+/**
+ * Loads (cached 3 h) and shows a coloured banner when a train is cancelled, diverted or rescheduled.
+ * With `runStart` (the run's start date) a cancellation on other days is shown as such, not as "Train cancelled".
+ */
 @Composable
-fun TrainAlertBanner(trainNo: String, modifier: Modifier = Modifier, showNormal: Boolean = false) {
+fun TrainAlertBanner(trainNo: String, modifier: Modifier = Modifier, showNormal: Boolean = false, runStart: java.time.LocalDate? = null) {
     val ctx = LocalContext.current
     var e by remember(trainNo) { mutableStateOf(TrainAlerts.cached(ctx, trainNo)) }
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(trainNo) { TrainAlerts.get(ctx, Ntes.client, trainNo)?.let { e = it } }
     val x = e ?: return
     if (!x.isProblem && !showNormal) return
-    val c = excpColor(x.kind)
+    val notices = remember(x) { x.notices() }
+    // Cancelled on other days only: still worth knowing, but this run is running.
+    val otherDays = x.kind == ExcpKind.Cancelled && runStart != null && !x.cancelledFor(runStart)
+    val c = if (otherDays) excpColor(ExcpKind.Diverted) else excpColor(x.kind)
+    val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH)
+    val title = if (otherDays) t("Cancelled on {0}, not on this run").withArgs(x.dates().joinToString(", ") { it.format(dayFmt) }) else t(excpLabel(x.kind))
     Surface(onClick = { open = !open }, color = c.copy(alpha = 0.13f), shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (x.isProblem) Icons.Default.Warning else Icons.Default.CheckCircle, null, tint = c, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(t(excpLabel(x.kind)), color = c, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (x.lines.isNotEmpty()) Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = c)
+                Text(title, color = c, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (notices.isNotEmpty()) Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = c)
             }
-            if (!open && x.lines.isNotEmpty()) Text(x.lines.first(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            if (!open && notices.isNotEmpty() && !otherDays) Text(notices.first().readable(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             AnimatedVisibility(open) {
                 Column(Modifier.padding(top = 4.dp)) {
-                    x.lines.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    notices.forEach { Text("• ${it.readable()}", style = MaterialTheme.typography.bodySmall) }
                     Text(t("Source: NTES exceptional train info. Checked") + " " + java.text.SimpleDateFormat("d MMM h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(x.checkedAt)),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

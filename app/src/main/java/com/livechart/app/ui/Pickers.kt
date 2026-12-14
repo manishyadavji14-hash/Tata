@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -83,6 +85,9 @@ private fun SearchDialogFrame(
                             placeholder = { Text(placeholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(28.dp),
+                            trailingIcon = {
+                                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, t("Clear"), tint = Color.DarkGray) }
+                            },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                             colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = Color.White,
@@ -185,35 +190,50 @@ fun TrainSearchDialog(
 
 @Composable
 fun StationSearchDialog(recent: List<NtesStation>, onPick: (NtesStation) -> Unit, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<NtesStation>>(emptyList()) }
+    var local by remember { mutableStateOf<List<com.livechart.app.data.StationDb.Info>>(emptyList()) }
+    var remote by remember { mutableStateOf<List<NtesStation>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(query) {
         val q = query.trim()
-        if (q.length < 2) {
-            results = emptyList(); error = null; return@LaunchedEffect
+        remote = emptyList()
+        loading = false
+        if (q.isEmpty()) { local = emptyList(); return@LaunchedEffect }
+        // The offline list answers at once, for codes ("CNB") and names ("kanpur") alike, even without internet.
+        local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.livechart.app.data.StationDb.init(ctx)
+            if (q.length == 1) listOfNotNull(com.livechart.app.data.StationDb.get(q)) else com.livechart.app.data.StationDb.search(q, 40)
         }
-        delay(400)
+        if (q.length < 3) return@LaunchedEffect
+        // NTES can add stations that are newer than the offline list.
+        delay(600)
         loading = true
         try {
-            results = Ntes.client.findStations(q)
-            error = null
-        } catch (e: Exception) {
-            error = e.message
+            remote = runCatching { Ntes.client.findStations(q) }.getOrDefault(emptyList())
         } finally {
             loading = false
         }
     }
-    SearchDialogFrame(t("Station name"), query, { query = it }, onDismiss, numeric = false) {
-        if (loading) Row(Modifier.padding(16.dp)) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
-        error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+    SearchDialogFrame(t("Station name or code"), query, { query = it }, onDismiss, numeric = false) {
         val q = query.trim().uppercase()
-        val list = if (q.length < 2) recent else results
+        val found = (local.map { NtesStation(it.code, it.name) } + remote.filter { r -> local.none { it.code.equals(r.code, true) } }).distinctBy { it.code.uppercase() }
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn {
-            // Always allow using the typed text as a station code.
-            if (q.length in 2..5 && list.none { it.code == q }) {
+            if (q.isEmpty()) {
                 item {
+                    Text(
+                        t("Type a station code like CNB or a name like Kanpur"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (recent.isNotEmpty()) item {
+                    Text(t("Recent stations"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
+                items(recent.distinctBy { it.code }, key = { "r-" + it.code }) { s -> StationResultRow(s, recentIcon = true) { onPick(s) } }
+            } else {
+                // Typed text that is not a known code can still be used as one.
+                if (q.length in 2..5 && q.all { it.isLetter() } && found.none { it.code.equals(q, true) }) item {
                     Row(Modifier.fillMaxWidth().clickable { onPick(NtesStation(q, q)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         CodeBadge(q, 64)
                         Spacer(Modifier.size(14.dp))
@@ -221,15 +241,29 @@ fun StationSearchDialog(recent: List<NtesStation>, onPick: (NtesStation) -> Unit
                     }
                     HorizontalDivider()
                 }
-            }
-            items(list, key = { it.code }) { s ->
-                Row(Modifier.fillMaxWidth().clickable { onPick(s) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CodeBadge(s.code, 64)
-                    Spacer(Modifier.size(14.dp))
-                    Text(s.name.split(" ").joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } })
+                items(found, key = { it.code.uppercase() }) { s -> StationResultRow(s, recentIcon = false) { onPick(s) } }
+                if (found.isEmpty() && !loading && q.length >= 2) item {
+                    Text(t("No stations found"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                HorizontalDivider()
             }
         }
     }
+}
+
+@Composable
+private fun StationResultRow(s: NtesStation, recentIcon: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (recentIcon) {
+            Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(10.dp))
+        }
+        CodeBadge(s.code, 64)
+        Spacer(Modifier.size(14.dp))
+        Text(
+            (com.livechart.app.data.StationDb.name(s.code) ?: s.name).toTitleCase(),
+            style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+    }
+    HorizontalDivider()
 }

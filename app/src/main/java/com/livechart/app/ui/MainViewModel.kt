@@ -115,6 +115,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         alarms = store.alarms()
         searches = store.searches()
         routes = store.routes()
+        // The seat screen may have saved a newer journey.
+        journeyFrom = store.lastFrom
+        journeyTo = store.lastTo
     }
 
     fun addSearch(s: RecentSearch) {
@@ -122,9 +125,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searches = store.searches()
     }
 
-    fun clearSearches() {
-        store.clearSearches()
-        searches = emptyList()
+    fun removeSearch(s: RecentSearch) {
+        store.removeSearch(s)
+        searches = store.searches()
+    }
+
+    /** Clears one kind of history ("train", "station", "between") or all of it. */
+    fun clearSearches(kind: String? = null) {
+        store.clearSearches(kind)
+        searches = store.searches()
+    }
+
+    /** A train whose live status was opened, for "Recently viewed trains". Keeps the old route text if none is given. */
+    fun recordTrain(no: String, name: String, subtitle: String = "") {
+        if (no.isBlank() || name.isBlank()) return
+        val first = searches.firstOrNull { it.kind == "train" }
+        if (first != null && first.a == no && first.title == name && (subtitle.isEmpty() || first.subtitle == subtitle)) return
+        val old = searches.firstOrNull { it.kind == "train" && it.a == no }
+        addSearch(RecentSearch("train", name, subtitle.ifEmpty { old?.subtitle.orEmpty() }, no, ""))
+    }
+
+    // ---- the user's journey: the two stations picked last, shared by Home, Find trains and the seat screens
+
+    var journeyFrom by mutableStateOf(store.lastFrom)
+        private set
+    var journeyTo by mutableStateOf(store.lastTo)
+        private set
+
+    fun setJourney(from: Pair<String, String>?, to: Pair<String, String>?) {
+        journeyFrom = from
+        journeyTo = to
+        store.lastFrom = from
+        store.lastTo = to
+    }
+
+    /** Makes a searched route the current journey and adds it to the recent routes. */
+    fun rememberRoute(from: Pair<String, String>, to: Pair<String, String>) {
+        setJourney(from, to)
+        addSearch(RecentSearch("between", "${from.first} → ${to.first}", "${from.second} → ${to.second}", "${from.first}|${from.second}", "${to.first}|${to.second}"))
+    }
+
+    // ---- live station board choices
+    var boardAt by mutableStateOf(store.boardAt)
+        private set
+    var boardTo by mutableStateOf(store.boardTo)
+        private set
+    var boardHours by mutableStateOf(store.boardHours)
+        private set
+
+    fun setBoard(at: Pair<String, String>?, to: Pair<String, String>?, hours: Int) {
+        boardAt = at; boardTo = to; boardHours = hours
+        store.boardAt = at; store.boardTo = to; store.boardHours = hours
+    }
+
+    /** Live tab: 0 = train, 1 = station. Kept while the app is open. */
+    var liveMode by mutableStateOf(0)
+
+    /** Day picked in the Home planner (boarding date). Kept while the app is open. */
+    var planDate by mutableStateOf(todayIst())
+
+    /** Replaces the screen on top (e.g. Find trains in the other direction) without growing the back stack. */
+    fun replaceTop(r: Route) {
+        if (stack.isEmpty()) stack.add(r) else stack[stack.lastIndex] = r
     }
 
     fun toggleAlert(j: RecentJourney) {

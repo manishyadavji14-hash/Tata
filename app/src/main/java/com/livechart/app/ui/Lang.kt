@@ -351,5 +351,22 @@ By using Livechart you agree that:
         "leaves {0}" to "{0} पर रवाना",
         "{0} km from {1}" to "{1} से {0} km",
         "{0} trains" to "{0} ट्रेनें",
+        // 4.2: journey memory, dates, station search
+        "Cancelled on this date" to "इस तारीख को रद्द",
+        "Cancelled on {0}, not on this run" to "{0} को रद्द, इस यात्रा में नहीं",
+        "Cancelled on {0}, not on your date" to "{0} को रद्द, आपकी तारीख को नहीं",
+        "Charts come out about 10 hours before the train leaves its first station; for trains leaving between 5 AM and 2 PM, around 8 PM the night before." to "चार्ट ट्रेन के पहले स्टेशन से चलने से लगभग 10 घंटे पहले बनता है; सुबह 5 से दोपहर 2 बजे के बीच चलने वाली ट्रेनों का चार्ट पिछली रात लगभग 8 बजे।",
+        "Daily" to "रोज़",
+        "No stations found" to "कोई स्टेशन नहीं मिला",
+        "OK" to "ठीक है",
+        "Pick a date" to "तारीख चुनें",
+        "Plan your journey" to "अपनी यात्रा तय करें",
+        "Recently viewed trains" to "हाल में देखी गई ट्रेनें",
+        "Scheduled departure has passed" to "समय-सारणी का प्रस्थान समय निकल गया",
+        "Trains, live status and vacant seats between two stations" to "दो स्टेशनों के बीच ट्रेनें, लाइव स्थिति और खाली सीटें",
+        "Type a station code like CNB or a name like Kanpur" to "स्टेशन कोड (जैसे CNB) या नाम (जैसे Kanpur) लिखें",
+        "Your launcher cannot add widgets from apps. Long-press the home screen → Widgets → Livechart." to "आपका लॉन्चर ऐप से विजेट नहीं जोड़ सकता। होम स्क्रीन पर देर तक दबाएँ → Widgets → Livechart।",
+        "e.g. 12951" to "जैसे 12951",
+        "{0} of {1} trains run on {2}" to "{1} में से {0} ट्रेनें {2} को चलती हैं",
     )
 }

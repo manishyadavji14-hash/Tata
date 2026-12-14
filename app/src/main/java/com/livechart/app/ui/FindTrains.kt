@@ -54,9 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.time.Duration
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -449,6 +447,8 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
     val vm: FindTrainsViewModel = viewModel(key = "find-${route.from}-${route.to}")
     LaunchedEffect(route) {
         vm.open(route.from, route.fromName, route.to, route.toName, route.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
+        // These two stations become the user's journey, so Home and the seat screens start with them.
+        nav.setJourney(route.from to (StationDb.name(route.from) ?: route.fromName).toTitleCase(), route.to to (StationDb.name(route.to) ?: route.toName).toTitleCase())
     }
     val ctx = LocalContext.current
     var dateDialog by remember { mutableStateOf(false) }
@@ -458,7 +458,8 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
     val showOff = remember { mutableStateMapOf<String, Boolean>() }
     val today = today()
     val dayFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
-    val dateLabel = when (val d = vm.date) { null -> t("All Dates"); today -> t("Today"); today.plusDays(1) -> t("Tomorrow"); else -> d.format(dayFmt) }
+    val picked = vm.date
+    val dateLabel = if (picked == null) t("All Dates") else dayLabel(picked)
     val classLabel = vm.cls?.let { c -> "$c · " + t(CLASS_OPTIONS.firstOrNull { it.first == c }?.second ?: c) } ?: t("Fare class")
     val shareHead = t("Trains")
 
@@ -471,6 +472,10 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
                     }
                     shareText(ctx, "$shareHead ${route.from} → ${route.to} ($dateLabel)\n$lines\n— Livechart")
                 }) { Icon(Icons.Default.Share, t("Share")) }
+                // The same search in the other direction, replacing this one.
+                IconButton(onClick = { nav.replaceTop(Route.Between(route.to, route.toName, route.from, route.fromName, vm.date?.toString())) }) {
+                    Icon(Icons.Default.SwapHoriz, t("Swap"))
+                }
                 IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, t("Refresh")) }
             }
         },
@@ -498,6 +503,22 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
                 FilterDrop(Icons.AutoMirrored.Filled.Sort, t(vm.sort.short), Modifier.weight(1f)) { sortDialog = true }
             }
             if (vm.loading && vm.groups.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (picked != null && vm.groups.isNotEmpty()) {
+                val all = vm.groups.flatMap { it.trains }
+                val running = all.count { vm.runsOn(it, picked) != false }
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.EventAvailable, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            t("{0} of {1} trains run on {2}").withArgs(running.toString(), all.size.toString(), picked.format(dayFmt)),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f),
+                        )
+                        Text(t("All Dates"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { vm.pickDate(null) }.padding(4.dp))
+                    }
+                }
+            }
             when (vm.error) {
                 FindError.Offline -> Text(t("Could not load trains. Check your internet connection and tap refresh."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                 FindError.NoDirect -> Text(t("No direct trains found between {0} and {1}.").withArgs(route.from, route.to), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -548,39 +569,22 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
 
     if (dateDialog) ChoiceDialog(
         t("Choose the date when the train starts from {0}").withArgs((StationDb.name(route.from) ?: route.fromName).toTitleCase()),
-        listOf(t("All Dates"), t("Today"), t("Tomorrow"), t("Choose from calendar")),
-        when (vm.date) { null -> 0; today -> 1; today.plusDays(1) -> 2; else -> 3 },
+        listOf(t("All Dates"), t("Yesterday"), t("Today"), t("Tomorrow"), t("Choose from calendar")),
+        when (vm.date) { null -> 0; today.minusDays(1) -> 1; today -> 2; today.plusDays(1) -> 3; else -> 4 },
         onPick = { i ->
             dateDialog = false
             when (i) {
                 0 -> vm.pickDate(null)
-                1 -> vm.pickDate(today)
-                2 -> vm.pickDate(today.plusDays(1))
+                1 -> vm.pickDate(today.minusDays(1))
+                2 -> vm.pickDate(today)
+                3 -> vm.pickDate(today.plusDays(1))
                 else -> calendar = true
             }
         },
         onDismiss = { dateDialog = false },
     )
-    if (calendar) {
-        val first = today.minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
-        val last = today.plusDays(120).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = (vm.date ?: today).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis in first..last
-            },
-        )
-        DatePickerDialog(
-            onDismissRequest = { calendar = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { vm.pickDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                    calendar = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { calendar = false }) { Text(t("Cancel")) } },
-        ) { DatePicker(state) }
-    }
+    // Past days are allowed: long-distance trains are still running days after they start.
+    if (calendar) PickDateDialog(vm.date ?: today, onPick = { calendar = false; vm.pickDate(it) }, onDismiss = { calendar = false })
     if (classDialog) ChoiceDialog(
         t("Choose fare class"),
         CLASS_OPTIONS.map { "${it.first} - ${t(it.second)}" } + t("Hide fares"),

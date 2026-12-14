@@ -1,12 +1,15 @@
 package com.livechart.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,40 +18,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AirlineSeatReclineNormal
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.EventSeat
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.EventSeat
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.TripOrigin
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,34 +64,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.livechart.app.data.ChartWindow
 import com.livechart.app.data.NtesStation
 import com.livechart.app.data.RecentJourney
 import com.livechart.app.data.RecentSearch
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.livechart.app.data.StationDb
+import com.livechart.app.data.TimeUtil
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/** "CNB|Kanpur Central" -> ("CNB", "Kanpur Central"). */
+internal fun stationOf(s: String): Pair<String, String> {
+    val p = s.split("|", limit = 2)
+    return p[0] to p.getOrElse(1) { p[0] }.ifBlank { p[0] }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
-    var from by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    var to by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    var pick by remember { mutableStateOf<String?>(null) } // "from", "to", "station", "train", "all"
-    var dayOffset by rememberSaveable { mutableStateOf(0L) }
+    val from = nav.journeyFrom
+    val to = nav.journeyTo
+    var pick by remember { mutableStateOf<String?>(null) } // "from", "to", "station", "all"
+    val today = todayIst()
+    // A day chosen yesterday (or earlier) is not "today" any more after midnight.
+    val day = nav.planDate.takeIf { !it.isBefore(today.minusDays(10)) } ?: today
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
+    val recentRoutes = nav.searches.filter { it.kind == "between" }
+    val recentTrains = nav.searches.filter { it.kind == "train" }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Header with one search box for everything
-        Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF1A237E), Color(0xFF4527A0), Color(0xFF6A1B9A)))).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A237E), Color(0xFF4527A0), Color(0xFF6A1B9A)))).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Livechart", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
@@ -110,46 +130,75 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             }
         }
 
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // Journey planner: the main job of the app
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Journey planner: the main job of the app. The stations stay as the user left them.
             SectionCard {
-                Text(t("Find a seat for your journey"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(t("Checks every train between two stations whose chart is out"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("Plan your journey"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(t("Trains, live status and vacant seats between two stations"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        StationRow(Icons.Default.TripOrigin, from, t("From station")) { pick = "from" }
-                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                        StationRow(Icons.Default.Flag, to, t("To station")) { pick = "to" }
+                        StationRow(Icons.Default.TripOrigin, VacantGreen, from, t("From station")) { pick = "from" }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        StationRow(Icons.Default.Flag, LateRed, to, t("To station")) { pick = "to" }
                     }
-                    IconButton(onClick = { val f = from; from = to; to = f }) { Icon(Icons.Default.SwapVert, t("Swap")) }
+                    Surface(onClick = { nav.setJourney(to, from) }, shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.padding(start = 6.dp)) {
+                        Icon(Icons.Default.SwapVert, t("Swap"), Modifier.padding(10.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                val today = java.time.LocalDate.now()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(t("Today") to 0L, t("Tomorrow") to 1L).forEach { (l, n) -> FilterChip(selected = dayOffset == n, onClick = { dayOffset = n }, label = { Text(l) }) }
+                Spacer(Modifier.height(10.dp))
+                DayChips(day, { nav.planDate = it })
+                if (recentRoutes.isNotEmpty()) {
+                    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        recentRoutes.take(8).forEach { r ->
+                            val a = stationOf(r.a)
+                            val b = stationOf(r.b)
+                            val current = a.first == from?.first && b.first == to?.first
+                            AssistChip(
+                                onClick = { nav.setJourney(a, b) },
+                                label = { Text("${a.first} → ${b.first}") },
+                                leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) },
+                                colors = if (current) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else AssistChipDefaults.assistChipColors(),
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
                         val f = from ?: return@Button; val tt = to ?: return@Button
-                        nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
-                        nav.open(Route.SeatsAll(f.first, f.second, tt.first, tt.second, autoCheck = true, date = today.plusDays(dayOffset).toString()))
+                        nav.rememberRoute(f, tt)
+                        nav.open(Route.SeatsAll(f.first, f.second, tt.first, tt.second, autoCheck = true, date = day.toString()))
                     },
                     enabled = from != null && to != null,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B873F)),
+                    colors = solidButton(Color(0xFF1B873F)),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                ) { Icon(Icons.Default.AirlineSeatReclineNormal, null); Spacer(Modifier.size(8.dp)); Text(t("Find vacant seats")) }
+                ) { Icon(Icons.Default.AirlineSeatReclineNormal, null); Spacer(Modifier.size(8.dp)); Text(t("Find vacant seats"), fontWeight = FontWeight.SemiBold) }
                 OutlinedButton(
                     onClick = {
                         val f = from ?: return@OutlinedButton; val tt = to ?: return@OutlinedButton
-                        nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
-                        // "Tomorrow" carries over; the default shows all dates, like other train apps.
-                        nav.open(Route.Between(f.first, f.second, tt.first, tt.second, date = if (dayOffset != 0L) today.plusDays(dayOffset).toString() else null))
+                        nav.rememberRoute(f, tt)
+                        // Today shows all dates, like other train apps; any other day is carried over.
+                        nav.open(Route.Between(f.first, f.second, tt.first, tt.second, date = if (day != today) day.toString() else null))
                     },
                     enabled = from != null && to != null,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                ) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Find trains")) }
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(48.dp),
+                ) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Find trains"), fontWeight = FontWeight.SemiBold) }
+            }
+
+            // Recently viewed trains, one tap back to their live status (like Where is my Train)
+            if (recentTrains.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("Recently viewed trains"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { nav.clearSearches("train") }) { Text(t("Clear")) }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 4.dp)) {
+                        items(recentTrains, key = { it.a }) { r ->
+                            RecentTrainCard(r, onOpen = { nav.open(Route.Live(r.a)) }, onRemove = { nav.removeSearch(r) })
+                        }
+                    }
+                }
             }
 
             // Services
@@ -168,50 +217,41 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             // Chart coming up
             val upcoming = nav.journeys.filter { it.srcDepartureMs == 0L || System.currentTimeMillis() < it.srcDepartureMs + 30 * 3600_000L }
             if (upcoming.isNotEmpty()) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(36.dp).background(Color(0xFFFFF3CC), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.HourglassTop, null, tint = Color(0xFFB07800))
-                            }
-                            Spacer(Modifier.size(10.dp))
-                            Column {
-                                Text(t("Chart coming up"), fontWeight = FontWeight.SemiBold)
-                                Text(t("For trains you searched recently"), style = MaterialTheme.typography.bodySmall)
-                            }
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).background(Color(0xFFFFF3CC), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.HourglassTop, null, tint = Color(0xFFB07800))
                         }
-                        upcoming.take(5).forEach { j ->
-                            HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                            ChartComingRow(j, nav, chart)
+                        Spacer(Modifier.size(10.dp))
+                        Column {
+                            Text(t("Chart coming up"), fontWeight = FontWeight.SemiBold)
+                            Text(t("For trains you searched recently"), style = MaterialTheme.typography.bodySmall)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(t("Charts come out 4–8 hours before the train leaves its first station."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    upcoming.take(5).forEach { j ->
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        ChartComingRow(j, nav, chart)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(t("Charts come out about 10 hours before the train leaves its first station; for trains leaving between 5 AM and 2 PM, around 8 PM the night before."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            // Search history
-            if (nav.searches.isNotEmpty()) {
-                Card {
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(t("SEARCH HISTORY"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { nav.clearSearches() }) { Text(t("Clear")) }
-                        }
-                        nav.searches.take(8).forEach { s ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable { openSearch(s, nav) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    when (s.kind) { "train" -> s.a; "station" -> s.a; else -> "" },
-                                    fontWeight = FontWeight.Bold, modifier = Modifier.width(64.dp),
-                                )
-                                Text(s.title, modifier = Modifier.weight(1f), maxLines = 1)
-                                Text(s.subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color(0xFF2E9E5B))
-                            }
-                            HorizontalDivider()
+            // Recent stations: one tap opens the live station board
+            if (recentStations.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("Recent stations"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { nav.clearSearches("station") }) { Text(t("Clear")) }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        recentStations.take(12).forEach { s ->
+                            AssistChip(
+                                onClick = { nav.open(Route.Board(s.code, s.name, nav.boardHours)) },
+                                label = { Text("${s.code} · ${(StationDb.name(s.code) ?: s.name).toTitleCase()}", maxLines = 1) },
+                                leadingIcon = { Icon(Icons.Default.LocationOn, null, Modifier.size(16.dp)) },
+                            )
                         }
                     }
                 }
@@ -227,56 +267,67 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
 
     if (pick == "all") UniversalSearchDialog(nav, chart) { pick = null }
     when (pick) {
-        "train" -> TrainSearchDialog(nav.searches, chart.trainList, onPick = { tr ->
-            pick = null
-            nav.addSearch(RecentSearch("train", tr.name, if (tr.src.isNotEmpty()) "${tr.src} - ${tr.dst}" else "", tr.number, ""))
-            nav.open(Route.Live(tr.number))
-        }, onDismiss = { pick = null })
         "from", "to", "station" -> StationSearchDialog(recentStations, onPick = { s ->
             val which = pick
             pick = null
-            nav.addSearch(RecentSearch("station", s.name, "", s.code, ""))
+            val name = (StationDb.name(s.code) ?: s.name).toTitleCase()
+            nav.addSearch(RecentSearch("station", name, "", s.code, ""))
+            val picked = s.code to name
             when (which) {
-                "from" -> from = s.code to s.name
-                "to" -> to = s.code to s.name
-                else -> nav.open(Route.Board(s.code, s.name, 8))
+                // Picking the station already at the other end swaps them instead of making a zero-length trip.
+                "from" -> nav.setJourney(picked, if (to?.first == s.code) from else to)
+                "to" -> nav.setJourney(if (from?.first == s.code) to else from, picked)
+                else -> nav.open(Route.Board(s.code, name, nav.boardHours))
             }
         }, onDismiss = { pick = null })
     }
 }
 
-private fun openSearch(s: RecentSearch, nav: MainViewModel) {
-    when (s.kind) {
-        "train" -> nav.open(Route.Live(s.a))
-        "station" -> nav.open(Route.Board(s.a, s.title))
-        "between" -> {
-            val fp = s.a.split("|")
-            val tp = s.b.split("|")
-            val fc = fp[0]; val fn = fp.getOrElse(1) { fc }
-            val tc = tp[0]; val tn = tp.getOrElse(1) { tc }
-            nav.open(Route.Between(fc, fn, tc, tn))
+@Composable
+private fun StationRow(icon: ImageVector, tint: Color, value: Pair<String, String>?, hint: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(10.dp))
+        if (value != null) {
+            CodeBadge(value.first, 48)
+            Spacer(Modifier.size(10.dp))
+            Text((StationDb.name(value.first) ?: value.second).toTitleCase(), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
 @Composable
-private fun StationRow(icon: ImageVector, value: Pair<String, String>?, hint: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.size(10.dp))
-        if (value != null) {
-            CodeBadge(value.first, 48)
-            Spacer(Modifier.size(10.dp))
-            Text(value.second, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-        } else {
-            Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun RecentTrainCard(r: RecentSearch, onOpen: () -> Unit, onRemove: () -> Unit) {
+    Surface(
+        onClick = onOpen, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(Modifier.width(190.dp).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CodeBadge(r.a, 52)
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    Icons.Default.Close, t("Remove"),
+                    Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onRemove).padding(7.dp),
+                    tint = MaterialTheme.colorScheme.outline,
+                )
+            }
+            Text(r.title.toTitleCase(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
+            Text(r.subtitle.ifEmpty { " " }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.ShareLocation, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(4.dp))
+                Text(t("Live status"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
 
 @Composable
 private fun Service(icon: ImageVector, label: String, bg: Color, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).background(bg, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Color(0xFF1A237E))
         }
@@ -285,31 +336,33 @@ private fun Service(icon: ImageVector, label: String, bg: Color, modifier: Modif
     }
 }
 
+/** A recent seat search whose chart is not out yet: when it is expected, with an alert switch. */
 @Composable
 private fun ChartComingRow(j: RecentJourney, nav: MainViewModel, chart: AppViewModel) {
-    val now = System.currentTimeMillis()
-    val src = j.srcDepartureMs
-    val open = src == 0L || now >= src - 8 * 3600_000L
-    val tf = SimpleDateFormat("HH:mm", Locale.ENGLISH)
+    val now = TimeUtil.nowIst()
+    val srcDep = if (j.srcDepartureMs > 0) LocalDateTime.ofInstant(Instant.ofEpochMilli(j.srcDepartureMs), TimeUtil.IST) else null
+    val chartAt = srcDep?.let { ChartWindow.chartTime(it) }
+    val open = chartAt == null || !now.isBefore(chartAt)
+    val tf = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("${j.trainNo}  ${j.from} → ${j.to}", fontWeight = FontWeight.Bold)
             Text("${t("Leaves")} ${j.date} ${t("at")} ${j.departure}", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(if (open) Color(0xFF2E9E5B) else Color(0xFFE0A100), CircleShape))
+                Box(Modifier.size(8.dp).background(if (open) VacantGreen else Color(0xFFE0A100), CircleShape))
                 Spacer(Modifier.size(6.dp))
-                val txt = if (open) t("Chart may be out now") else {
-                    val mins = (src - 4 * 3600_000L - now) / 60000
-                    "${t("Chart expected")} ${tf.format(Date(src - 8 * 3600_000L))} – ${tf.format(Date(src - 4 * 3600_000L))} · ${t("in")} ${mins / 60}h ${mins % 60}m"
+                val txt = if (open || chartAt == null) t("Chart may be out now") else {
+                    val mins = Duration.between(now, chartAt).toMinutes().coerceAtLeast(0)
+                    "${t("Chart expected")} ${chartAt.format(tf)} · ${t("in")} ${mins / 60}h ${mins % 60}m"
                 }
-                Text(txt, style = MaterialTheme.typography.bodySmall, color = if (open) Color(0xFF2E9E5B) else Color(0xFFB07800))
+                Text(txt, style = MaterialTheme.typography.bodySmall, color = if (open) VacantGreen else Color(0xFFB07800))
             }
         }
         if (open) {
             Button(onClick = {
                 chart.prefill(j.trainNo, j.from, j.to, runCatching { java.time.LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
                 nav.goTab(Tab.Seats)
-            }) { Text(t("Find vacant seats")) }
+            }, colors = solidButton(Color(0xFF1B873F))) { Text(t("Seats")) }
         } else {
             OutlinedButton(onClick = { nav.toggleAlert(j) }) {
                 Icon(if (j.alert) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone, null, Modifier.size(18.dp))

@@ -242,7 +242,7 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
                         onClick = { if (mode == "gps") confirmGps = true else save() },
                         enabled = station != null,
                         modifier = Modifier.fillMaxWidth().height(54.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B873F)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B873F), contentColor = androidx.compose.ui.graphics.Color.White),
                     ) { Icon(Icons.Default.AlarmAdd, null); Spacer(Modifier.width(8.dp)); Text(if (editingId != null) t("Update alarm") else t("Set destination alarm")) }
                 }
             }

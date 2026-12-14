@@ -24,8 +24,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,7 +33,6 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,10 +44,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 private val COMMON_CLASSES = listOf("SL", "3E", "3A", "2A", "1A", "CC", "EC", "2S")
 
@@ -59,7 +52,6 @@ private val COMMON_CLASSES = listOf("SL", "3E", "3A", "2A", "1A", "CC", "EC", "2
 fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
     var pickBoarding by remember { mutableStateOf(false) }
     var pickDest by remember { mutableStateOf(false) }
-    var pickDate by remember { mutableStateOf(false) }
     var trainFocused by remember { mutableStateOf(false) }
     val schedule = vm.schedule
 
@@ -121,18 +113,7 @@ fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
         // Date
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(t("Journey date (at your boarding station)"), style = MaterialTheme.typography.labelLarge)
-            val today = LocalDate.now()
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Yesterday" to today.minusDays(1), "Today" to today, "Tomorrow" to today.plusDays(1)).forEach { (label, d) ->
-                    FilterChip(selected = vm.date == d, onClick = { vm.date = d }, label = { Text(t(label)) })
-                }
-                FilterChip(
-                    selected = vm.date !in listOf(today.minusDays(1), today, today.plusDays(1)),
-                    onClick = { pickDate = true },
-                    leadingIcon = { Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp)) },
-                    label = { Text(vm.date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))) },
-                )
-            }
+            DayChips(vm.date, { vm.date = it })
         }
 
         // Stations
@@ -200,21 +181,6 @@ fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
             vm.destination = it.code
             pickDest = false
         }, onDismiss = { pickDest = false })
-    }
-    if (pickDate) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = vm.date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickDate = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { vm.date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
-                    pickDate = false
-                }) { Text(t("OK")) }
-            },
-            dismissButton = { TextButton(onClick = { pickDate = false }) { Text(t("Cancel")) } },
-        ) { DatePicker(state) }
     }
 }
 

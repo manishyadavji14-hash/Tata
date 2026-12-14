@@ -294,7 +294,7 @@ private fun LazyListScope.overview(
             LegBar(r, legs)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onPaths, modifier = Modifier.weight(1.3f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo)) {
+                Button(onClick = onPaths, modifier = Modifier.weight(1.3f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo, contentColor = androidx.compose.ui.graphics.Color.White)) {
                     Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("${t("See")} $pathCount ${t("journey paths")}", maxLines = 1)
                 }
                 OutlinedButton(onClick = { onSeats(SeatFilter.All, null) }, modifier = Modifier.weight(1f).height(48.dp)) {
@@ -551,7 +551,7 @@ private fun PathCard(vm: AppViewModel, r: ChartResult, n: Int, p: JourneyPath, o
         val savedMsg = t("Saved to Trips → My routes")
         Button(
             onClick = { vm.saveRoute(r, p); Toast.makeText(ctx, savedMsg, Toast.LENGTH_SHORT).show() },
-            modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo),
+            modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo, contentColor = androidx.compose.ui.graphics.Color.White),
         ) { Icon(Icons.Default.Bookmark, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Save as my route")) }
     }
 }

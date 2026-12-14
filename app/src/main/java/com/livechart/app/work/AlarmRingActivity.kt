@@ -57,7 +57,7 @@ class AlarmRingActivity : ComponentActivity() {
                         Spacer(Modifier.height(48.dp))
                         Button(
                             onClick = { startService(Intent(this@AlarmRingActivity, AlarmService::class.java).setAction(AlarmService.ACTION_STOP_RING)); finish() },
-                            modifier = Modifier.fillMaxWidth().height(60.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E9E5B)),
+                            modifier = Modifier.fillMaxWidth().height(60.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E9E5B), contentColor = androidx.compose.ui.graphics.Color.White),
                         ) { Text(Lang.t(hi, "Stop"), fontSize = 20.sp) }
                         Spacer(Modifier.height(14.dp))
                         OutlinedButton(

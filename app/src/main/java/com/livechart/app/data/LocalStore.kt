@@ -159,12 +159,55 @@ class LocalStore(context: Context) {
 
     fun deleteAlarm(id: Long) = saveAlarms(alarms().filter { it.id != id })
 
-    // ---- generic search history
+    // ---- generic search history (trains viewed, stations, routes), most recent first
     fun searches(): List<RecentSearch> = list("searches").map { RecentSearch(it.s("kind"), it.s("title"), it.s("subtitle"), it.s("a"), it.s("b")) }
 
-    fun addSearch(s: RecentSearch) = save("searches", (listOf(s) + searches().filterNot { it.kind == s.kind && it.a == s.a && it.b == s.b }).take(15).map {
-        JSONObject().put("kind", it.kind).put("title", it.title).put("subtitle", it.subtitle).put("a", it.a).put("b", it.b)
-    })
+    /** Routes are the same route whatever the station names were spelt like. */
+    private fun sameItem(x: RecentSearch, y: RecentSearch) =
+        x.kind == y.kind && x.a.substringBefore("|") == y.a.substringBefore("|") && x.b.substringBefore("|") == y.b.substringBefore("|")
 
-    fun clearSearches() = p.edit().remove("searches").apply()
+    private fun saveSearches(items: List<RecentSearch>) {
+        // Each kind keeps its own number of entries, so many station searches never push out recent trains.
+        val counts = HashMap<String, Int>()
+        val kept = items.filter { val n = (counts[it.kind] ?: 0) + 1; counts[it.kind] = n; n <= (SEARCH_CAPS[it.kind] ?: 10) }
+        save("searches", kept.map { JSONObject().put("kind", it.kind).put("title", it.title).put("subtitle", it.subtitle).put("a", it.a).put("b", it.b) })
+    }
+
+    fun addSearch(s: RecentSearch) = saveSearches(listOf(s) + searches().filterNot { sameItem(it, s) })
+
+    fun removeSearch(s: RecentSearch) = saveSearches(searches().filterNot { sameItem(it, s) })
+
+    fun clearSearches(kind: String? = null) =
+        if (kind == null) p.edit().remove("searches").apply() else saveSearches(searches().filterNot { it.kind == kind })
+
+    // ---- stations picked last time, so every screen starts with the user's journey
+    private fun pair(key: String): Pair<String, String>? =
+        p.getString(key, null)?.split("|", limit = 2)?.takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] }
+
+    private fun putPair(key: String, v: Pair<String, String>?) = p.edit().putString(key, v?.let { "${it.first}|${it.second}" }).apply()
+
+    var lastFrom: Pair<String, String>?
+        get() = pair("lastFrom")
+        set(v) = putPair("lastFrom", v)
+
+    var lastTo: Pair<String, String>?
+        get() = pair("lastTo")
+        set(v) = putPair("lastTo", v)
+
+    /** Live station board: station, optional "to" station and hours. */
+    var boardAt: Pair<String, String>?
+        get() = pair("boardAt")
+        set(v) = putPair("boardAt", v)
+
+    var boardTo: Pair<String, String>?
+        get() = pair("boardTo")
+        set(v) = putPair("boardTo", v)
+
+    var boardHours: Int
+        get() = p.getInt("boardHours", 8)
+        set(v) = p.edit().putInt("boardHours", v).apply()
+
+    private companion object {
+        val SEARCH_CAPS = mapOf("train" to 20, "station" to 15, "between" to 12)
+    }
 }

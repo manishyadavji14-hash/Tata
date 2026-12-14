@@ -133,18 +133,19 @@ fun openDirections(ctx: Context, stationName: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
-    var mode by rememberSaveable { mutableIntStateOf(0) }
+    // Choices live in MainViewModel (and on the phone), so they are still there after switching tabs.
+    val mode = nav.liveMode
     var pickTrain by remember { mutableStateOf(false) }
     var pickStation by remember { mutableStateOf<String?>(null) } // "at" or "to"
-    var station by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    var toStation by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    var hours by rememberSaveable { mutableIntStateOf(8) }
+    val station = nav.boardAt
+    val toStation = nav.boardTo
+    val hours = nav.boardHours
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
 
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = mode) {
-            Tab(selected = mode == 0, onClick = { mode = 0 }, text = { Text(t("Train")) }, icon = { Icon(Icons.Default.Train, null) })
-            Tab(selected = mode == 1, onClick = { mode = 1 }, text = { Text(t("Station")) }, icon = { Icon(Icons.Default.LocationOn, null) })
+            Tab(selected = mode == 0, onClick = { nav.liveMode = 0 }, text = { Text(t("Train")) }, icon = { Icon(Icons.Default.Train, null) })
+            Tab(selected = mode == 1, onClick = { nav.liveMode = 1 }, text = { Text(t("Station")) }, icon = { Icon(Icons.Default.LocationOn, null) })
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (mode == 0) {
@@ -178,16 +179,21 @@ fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
                 }
                 val recent = nav.searches.filter { it.kind == "train" }
                 if (recent.isNotEmpty()) {
-                    Text(t("Recent trains"), style = MaterialTheme.typography.titleMedium)
-                    recent.forEach { r ->
-                        Card(onClick = { nav.open(Route.Live(r.a)) }) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("Recently viewed trains"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { nav.clearSearches("train") }) { Text(t("Clear")) }
+                    }
+                    SectionCard {
+                        recent.forEachIndexed { i, r ->
+                            if (i > 0) HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                            Row(Modifier.fillMaxWidth().clickable { nav.open(Route.Live(r.a)) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 CodeBadge(r.a)
                                 Spacer(Modifier.size(10.dp))
-                                Column {
-                                    Text(r.title, fontWeight = FontWeight.SemiBold)
-                                    if (r.subtitle.isNotEmpty()) Text(r.subtitle, style = MaterialTheme.typography.bodySmall)
+                                Column(Modifier.weight(1f)) {
+                                    Text(r.title.toTitleCase(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (r.subtitle.isNotEmpty()) Text(r.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
+                                IconButton(onClick = { nav.removeSearch(r) }) { Icon(Icons.Default.Close, t("Remove"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline) }
                             }
                         }
                     }
@@ -198,8 +204,8 @@ fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.LocationOn, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.size(10.dp))
-                        if (station != null) { CodeBadge(station!!.first); Spacer(Modifier.size(10.dp)); Text(station!!.second) }
-                        else Text(t("Station name"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (station != null) { CodeBadge(station.first); Spacer(Modifier.size(10.dp)); Text(station.second.toTitleCase()) }
+                        else Text(t("Station name or code"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Card(onClick = { pickStation = "to" }) {
@@ -207,14 +213,14 @@ fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
                         Icon(Icons.Default.Flag, null, tint = LateRed)
                         Spacer(Modifier.size(10.dp))
                         if (toStation != null) {
-                            CodeBadge(toStation!!.first); Spacer(Modifier.size(10.dp)); Text(toStation!!.second, Modifier.weight(1f))
-                            IconButton(onClick = { toStation = null }) { Icon(Icons.Default.Close, t("Clear")) }
+                            CodeBadge(toStation.first); Spacer(Modifier.size(10.dp)); Text(toStation.second.toTitleCase(), Modifier.weight(1f))
+                            IconButton(onClick = { nav.setBoard(station, null, hours) }) { Icon(Icons.Default.Close, t("Clear")) }
                         } else Text(t("To Station (Optional)"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text(t("Trains in the next"), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(2, 4, 8).forEach { h -> FilterChip(selected = hours == h, onClick = { hours = h }, label = { Text("$h ${t("hours")}") }) }
+                    listOf(2, 4, 8).forEach { h -> FilterChip(selected = hours == h, onClick = { nav.setBoard(station, toStation, h) }, label = { Text("$h ${t("hours")}") }) }
                 }
                 Button(
                     onClick = {
@@ -247,7 +253,8 @@ fun LiveTab(nav: MainViewModel, chart: AppViewModel) {
         StationSearchDialog(recentStations, onPick = { s ->
             pickStation = null
             nav.addSearch(RecentSearch("station", s.name, "", s.code, ""))
-            if (which == "at") station = s.code to s.name else toStation = s.code to s.name
+            val picked = s.code to (com.livechart.app.data.StationDb.name(s.code) ?: s.name).toTitleCase()
+            if (which == "at") nav.setBoard(picked, toStation, hours) else nav.setBoard(station, picked, hours)
         }, onDismiss = { pickStation = null })
     }
 }
@@ -261,6 +268,12 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
     LaunchedEffect(route) { vm.open(route.trainNo, route.startDate) }
     val ctx = LocalContext.current
     val s = vm.status
+    // Every train opened here goes to "Recently viewed trains", whichever screen opened it.
+    LaunchedEffect(route.trainNo, vm.trainName, s?.stops?.size) {
+        val name = vm.trainName.ifBlank { s?.trainName.orEmpty() }
+        val route2 = s?.stops?.takeIf { it.size > 1 }?.let { "${it.first().code} → ${it.last().code}" }.orEmpty()
+        if (vm.trainNo == route.trainNo) nav.recordTrain(route.trainNo, name, route2)
+    }
     // Re-estimate every 30 s so the train keeps moving between NTES reports.
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); tick++ } }
@@ -358,7 +371,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     PillChip(t("Share"), Icons.Default.Share) { shareText(ctx, shareStatus(route.trainNo, vm.trainName, s, pos)) }
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
-                TrainAlertBanner(route.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                TrainAlertBanner(route.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 2.dp), runStart = TimeUtil.parseNtesDate(vm.startDate))
                 if (s != null && est != null) NowCard(s, est, probably = remember(s, est, vm.route, tick) { com.livechart.app.data.PassingTimes.probablyPassed(s, est, vm.route) })
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
