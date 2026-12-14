@@ -15,9 +15,11 @@ import com.livechart.app.data.StationAlarm
 enum class Tab { Home, Live, Seats, Pnr, Trips }
 
 sealed interface Route {
-    data class Live(val trainNo: String, val startDate: String? = null) : Route
+    /** `from`/`to`/`date` (boarding date, yyyy-MM-dd) carry the user's journey so "Vacant seats" can search it directly. */
+    data class Live(val trainNo: String, val startDate: String? = null, val from: String? = null, val to: String? = null, val date: String? = null) : Route
     data class Board(val code: String, val name: String, val hours: Int? = null, val toCode: String? = null, val toName: String? = null) : Route
-    data class Between(val from: String, val fromName: String, val to: String, val toName: String) : Route
+    /** `date` (yyyy-MM-dd) pre-selects the date filter; null = all dates. */
+    data class Between(val from: String, val fromName: String, val to: String, val toName: String, val date: String? = null) : Route
     data object Settings : Route
     data object Speedometer : Route
     data class Legal(val kind: String) : Route

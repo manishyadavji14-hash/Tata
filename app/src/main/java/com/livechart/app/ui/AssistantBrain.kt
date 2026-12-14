@@ -21,7 +21,7 @@ import java.util.Locale
 sealed interface AiAction {
     val label: String
     data class SeatsAll(val from: String, val fromName: String, val to: String, val toName: String, val date: LocalDate? = null, override val label: String = "Check vacant seats on these trains") : AiAction
-    data class Live(val trainNo: String, override val label: String = "Open live status") : AiAction
+    data class Live(val trainNo: String, val from: String? = null, val to: String? = null, val date: LocalDate? = null, override val label: String = "Open live status") : AiAction
     data class Seats(val trainNo: String, val from: String? = null, val to: String? = null, val date: LocalDate? = null, override val label: String = "Find vacant seats in this train") : AiAction
 }
 

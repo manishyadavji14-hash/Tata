@@ -144,11 +144,12 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                     onClick = {
                         val f = from ?: return@OutlinedButton; val tt = to ?: return@OutlinedButton
                         nav.addSearch(RecentSearch("between", "${f.first} → ${tt.first}", "${f.second} → ${tt.second}", "${f.first}|${f.second}", "${tt.first}|${tt.second}"))
-                        nav.open(Route.Between(f.first, f.second, tt.first, tt.second))
+                        // "Tomorrow" carries over; the default shows all dates, like other train apps.
+                        nav.open(Route.Between(f.first, f.second, tt.first, tt.second, date = if (dayOffset != 0L) today.plusDays(dayOffset).toString() else null))
                     },
                     enabled = from != null && to != null,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                ) { Text(t("Only show trains")) }
+                ) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Find trains")) }
             }
 
             // Services

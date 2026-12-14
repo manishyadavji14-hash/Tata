@@ -92,7 +92,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     fun runAction(a: AiAction) {
         when (a) {
             is AiAction.SeatsAll -> nav.open(Route.SeatsAll(a.from, a.fromName, a.to, a.toName, autoCheck = true, date = a.date?.toString()))
-            is AiAction.Live -> nav.open(Route.Live(a.trainNo))
+            is AiAction.Live -> nav.open(Route.Live(a.trainNo, null, a.from, a.to, a.date?.toString()))
             is AiAction.Seats -> { chart.prefill(a.trainNo, a.from, a.to, a.date, null, autoSearch = a.from != null && a.to != null); nav.goTab(Tab.Seats) }
         }
     }
@@ -189,7 +189,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 m.card?.let { c ->
                                     when (c) {
-                                        is AiCard.Timetable -> TimetableCard(c) { no -> runAction(AiAction.Seats(no, c.from, c.to, c.date)) }
+                                        is AiCard.Timetable -> TimetableCard(c) { no -> runAction(AiAction.Live(no, c.from, c.to, c.date)) }
                                         is AiCard.Live -> LiveMiniCard(c) { runAction(AiAction.Live(c.no)) }
                                     }
                                 }

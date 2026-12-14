@@ -277,67 +277,6 @@ class BoardViewModel : ViewModel() {
     }
 }
 
-// ------------------------------------------------------------------ trains between
-
-class BetweenViewModel(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
-    private val irctc = com.livechart.app.data.IrctcClient(app)
-    var key by mutableStateOf("")
-        private set
-    var trains by mutableStateOf<List<BetweenTrain>>(emptyList())
-        private set
-    var loading by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-    var date by mutableStateOf(LocalDate.now())
-    /** train -> schedule, for running days and chart times. */
-    var schedules by mutableStateOf<Map<String, com.livechart.app.data.Schedule>>(emptyMap())
-        private set
-    private var fromCode = ""
-
-    fun open(from: String, to: String) {
-        val k = "$from|$to"
-        if (k == key && trains.isNotEmpty()) return
-        key = k
-        fromCode = from
-        viewModelScope.launch {
-            loading = true
-            error = null
-            trains = emptyList()
-            try {
-                trains = Ntes.client.trainsBetween(from, to).sortedBy { TimeUtil.hhmm(it.dep) }
-                if (trains.isEmpty()) error = "No direct trains found between $from and $to."
-            } catch (e: Exception) {
-                error = msg(e)
-            } finally {
-                loading = false
-            }
-            val gate = kotlinx.coroutines.sync.Semaphore(4)
-            kotlinx.coroutines.coroutineScope {
-                trains.forEach { t ->
-                    launch {
-                        gate.withPermit {
-                            runCatching { irctc.schedule(t.number) }.getOrNull()?.let { sc -> schedules = schedules + (t.number to sc) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun runs(t: BetweenTrain): Boolean? {
-        val sc = schedules[t.number] ?: return null
-        val i = sc.stations.indexOfFirst { it.code == fromCode }.takeIf { it >= 0 } ?: return null
-        return sc.runsOnDate(i, date)
-    }
-
-    fun window(t: BetweenTrain): com.livechart.app.data.ChartWindow.Window? {
-        val sc = schedules[t.number] ?: return null
-        val i = sc.stations.indexOfFirst { it.code == fromCode }.takeIf { it >= 0 } ?: return null
-        return com.livechart.app.data.ChartWindow.of(sc, i, date)
-    }
-}
-
 // ------------------------------------------------------------------ PNR
 
 class PnrViewModel : ViewModel() {

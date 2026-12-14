@@ -82,4 +82,24 @@ data class CoachBerth(
     val segments: List<BerthSegment>,
 )
 
+/** A train from IRCTC's own train search for one date (classes, running days, duration). */
+data class IrcTrain(
+    val number: String,
+    val name: String,
+    val from: String,
+    val to: String,
+    val dep: String,
+    val arr: String,
+    /** "03:55" hours:minutes. */
+    val duration: String,
+    val distanceKm: Int,
+    /** Monday..Sunday as IRCTC's search lists them (the train's route is preferred once loaded). */
+    val runs: List<Boolean>,
+    val classes: List<String>,
+    val types: List<String>,
+)
+
+/** Fare and the first available day's status for one class, from IRCTC. */
+data class FareInfo(val totalFare: String, val status: String, val date: String)
+
 class IrctcException(message: String) : Exception(message)

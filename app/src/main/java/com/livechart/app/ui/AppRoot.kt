@@ -29,7 +29,7 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
         when (val top = nav.stack.lastOrNull()) {
             is Route.Live -> LiveStatusScreen(nav, chart, top)
             is Route.Board -> StationBoardScreen(nav, top)
-            is Route.Between -> TrainsBetweenScreen(nav, chart, top)
+            is Route.Between -> FindTrainsScreen(nav, top)
             is Route.Settings -> SettingsScreen(nav)
             is Route.Speedometer -> SpeedometerScreen(nav)
             is Route.Legal -> LegalScreen(nav, top.kind)

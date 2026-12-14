@@ -338,7 +338,9 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillChip(t("Vacant seats"), Icons.Default.AirlineSeatReclineNormal) {
-                        chart.prefill(route.trainNo, null, null, null, null, autoSearch = false)
+                        // Opened from a journey search: search that journey straight away.
+                        val day = route.date?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                        chart.prefill(route.trainNo, route.from, route.to, day, null, autoSearch = route.from != null && route.to != null)
                         nav.goTab(Tab.Seats)
                     }
                     PillChip(t("Train speed"), Icons.Default.Speed, selected = speedOn) {

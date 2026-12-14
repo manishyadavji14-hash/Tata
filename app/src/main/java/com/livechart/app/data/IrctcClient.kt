@@ -301,4 +301,58 @@ class IrctcClient(context: Context) {
             )
         }.sortedBy { it.berthNo }
     }
+
+    // ---------------------------------------------------------------- IRCTC train search (website flow, no login)
+
+    private fun webHeaders(referer: String) = mapOf(
+        "bmirak" to "webbm",
+        "bmiyek" to "B11ED054E77AB69A20F8F2B397EDE8BE",
+        "greq" to "${System.currentTimeMillis()}:${java.util.UUID.randomUUID()}",
+        "content-language" to "en",
+        "Referer" to "$BASE$referer",
+    )
+
+    /** Trains between two stations for a date, as the IRCTC website shows them. */
+    suspend fun trainsBetween(from: String, to: String, date: java.time.LocalDate): List<IrcTrain> {
+        val body = JSONObject()
+            .put("concessionBooking", false).put("srcStn", from).put("destStn", to).put("jrnyClass", "")
+            .put("jrnyDate", date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)).put("quotaCode", "GN")
+            .put("currentBooking", "false").put("flexiFlag", false).put("handicapFlag", false).put("ticketType", "E")
+            .put("loyaltyRedemptionBooking", false).put("ftBooking", false).toString()
+        val obj = parseObject(send("POST", "/eticketing/protected/mapps1/altAvlEnq/TC", webHeaders("/nget/train-search"), body), "train search")
+        val arr = obj.optJSONArray("trainBtwnStnsList") ?: JSONArray()
+        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        return (0 until arr.length()).mapNotNull { i ->
+            val t = arr.optJSONObject(i) ?: return@mapNotNull null
+            fun list(k: String) = t.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() } } ?: emptyList()
+            IrcTrain(
+                number = t.optString("trainNumber").trim(), name = t.optString("trainName").trim(),
+                from = t.optString("fromStnCode").trim(), to = t.optString("toStnCode").trim(),
+                dep = t.optString("departureTime").trim(), arr = t.optString("arrivalTime").trim(),
+                duration = t.optString("duration").trim(), distanceKm = t.optString("distance").trim().toIntOrNull() ?: 0,
+                runs = days.map { d -> t.optString("running$d").trim().equals("Y", true) },
+                classes = list("avlClasses"), types = list("trainType"),
+            )
+        }.filter { it.number.isNotEmpty() }
+    }
+
+    /** Fare and seat availability for one train and class (IRCTC website flow). */
+    suspend fun fare(trainNo: String, date: java.time.LocalDate, from: String, to: String, cls: String, quota: String = "GN"): FareInfo {
+        val d = date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+        val body = JSONObject()
+            .put("paymentFlag", "N").put("concessionBooking", false).put("ftBooking", false).put("loyaltyRedemptionBooking", false)
+            .put("ticketType", "E").put("quotaCode", quota).put("moreThanOneDay", true).put("returnJourney", false)
+            .put("trainNumber", trainNo).put("fromStnCode", from).put("toStnCode", to).put("isLogedinReq", false)
+            .put("journeyDate", d).put("classCode", cls).toString()
+        val obj = parseObject(
+            send("POST", "/eticketing/protected/mapps1/avlFarenquiry/$trainNo/$d/$from/$to/$cls/$quota/N", webHeaders("/nget/booking/train-list"), body),
+            "fare",
+        )
+        val first = obj.optJSONArray("avlDayList")?.optJSONObject(0)
+        return FareInfo(
+            totalFare = obj.optString("totalFare").trim().takeIf { it.isNotEmpty() && it != "null" && it != "0" } ?: "",
+            status = first?.optString("availablityStatus")?.trim().orEmpty(),
+            date = first?.optString("availablityDate")?.trim().orEmpty(),
+        )
+    }
 }

@@ -66,7 +66,7 @@ import com.livechart.app.data.TimeUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BlueTopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
+internal fun BlueTopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -234,87 +234,5 @@ private fun BoardRow(item: com.livechart.app.data.BoardItem, onClick: () -> Unit
                 }
             }
         }
-    }
-}
-
-// ------------------------------------------------------------------ trains between
-
-@Composable
-fun TrainsBetweenScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Between) {
-    val vm: BetweenViewModel = viewModel(key = "between-${route.from}-${route.to}")
-    LaunchedEffect(route) { vm.open(route.from, route.to) }
-    var picked by remember { mutableStateOf<com.livechart.app.data.BetweenTrain?>(null) }
-    Scaffold(topBar = { BlueTopBar("${route.from} → ${route.to}", { nav.back() }) }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("${route.fromName.toTitleCase()} → ${route.toName.toTitleCase()}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val today = java.time.LocalDate.now()
-                    listOf(t("Today") to today, t("Tomorrow") to today.plusDays(1), t("Day after") to today.plusDays(2)).forEach { (l, d) ->
-                        FilterChip(selected = vm.date == d, onClick = { vm.date = d }, label = { Text(l) })
-                    }
-                }
-                Button(
-                    onClick = { nav.open(Route.SeatsAll(route.from, route.fromName, route.to, route.toName, autoCheck = true, date = vm.date.toString())) },
-                    modifier = Modifier.fillMaxWidth().height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = FreeTint),
-                ) { Text(t("Find vacant seats on these trains")) }
-            }
-            if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            val sorted = vm.trains.sortedBy { if (vm.runs(it) == false) 1 else 0 }
-            if (vm.trains.isNotEmpty()) Text("${vm.trains.count { vm.runs(it) != false }} ${t("of")} ${vm.trains.size} ${t("trains run on this day")}", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelLarge)
-            LazyColumn {
-                itemsIndexed(sorted, key = { i, it -> "${it.number}-$i" }) { _, tr ->
-                    val runs = vm.runs(tr)
-                    val off = runs == false
-                    val w = if (!off) vm.window(tr) else null
-                    Column(Modifier.fillMaxWidth().clickable { picked = tr }.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CodeBadge(tr.number)
-                            Spacer(Modifier.size(10.dp))
-                            Text(tr.name.toTitleCase(), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = if (off) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
-                            if (off) Surface(color = BookedTint.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) { Text(t("Not on this day"), Modifier.padding(horizontal = 8.dp, vertical = 2.dp), color = BookedTint, style = MaterialTheme.typography.labelSmall) }
-                        }
-                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column {
-                                Text(TimeUtil.hhmmTo12h(tr.dep), fontWeight = FontWeight.Bold)
-                                Text(tr.from.ifEmpty { route.from }, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text("  ——  ${tr.duration}  ——  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(TimeUtil.hhmmTo12h(tr.arr), fontWeight = FontWeight.Bold)
-                                Text(tr.to.ifEmpty { route.to }, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        val sc = vm.schedules[tr.number]
-                        val extra = listOf(sc?.runsText()?.let { "${t("Runs")} $it" } ?: tr.days, tr.type, tr.classes).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (extra.isNotEmpty()) Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                        w?.let {
-                            Text(t(it.label()), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                                color = when (it.state) { com.livechart.app.data.ChartWindow.State.Ready -> VacantGreen; com.livechart.app.data.ChartWindow.State.NotYet -> Color(0xFFE0A100); com.livechart.app.data.ChartWindow.State.Departed -> LateRed; else -> MaterialTheme.colorScheme.onSurfaceVariant })
-                        }
-                    }
-                    HorizontalDivider()
-                }
-            }
-        }
-    }
-    picked?.let { tr ->
-        AlertDialog(
-            onDismissRequest = { picked = null },
-            title = { Text("${tr.number} ${tr.name}") },
-            text = {
-                Column {
-                    TextButton(onClick = { picked = null; nav.open(Route.Live(tr.number)) }) { Text(t("Live status")) }
-                    TextButton(onClick = {
-                        picked = null
-                        chart.prefill(tr.number, tr.from.ifEmpty { route.from }, tr.to.ifEmpty { route.to }, vm.date, null, autoSearch = true)
-                        nav.goTab(Tab.Seats)
-                    }) { Text(t("Find vacant seats")) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { picked = null }) { Text(t("Close")) } },
-        )
     }
 }
