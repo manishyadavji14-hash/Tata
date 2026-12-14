@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -95,6 +96,21 @@ fun SettingsScreen(nav: MainViewModel) {
                     FilterChip(selected = !nav.hindi, onClick = { nav.setLanguage(false) }, label = { Text("English") })
                     Spacer(Modifier.size(6.dp))
                     FilterChip(selected = nav.hindi, onClick = { nav.setLanguage(true) }, label = { Text("हिंदी") })
+                }
+            }
+            Card {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Palette, null)
+                    Spacer(Modifier.size(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t("Theme"), fontWeight = FontWeight.SemiBold)
+                        Text(t("Light is the app's own look"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("light" to t("Light"), "dark" to t("Dark"), "system" to t("Same as phone")).forEach { (m, label) ->
+                        FilterChip(selected = nav.themeMode == m, onClick = { nav.changeTheme(m) }, label = { Text(label) })
+                    }
                 }
             }
             Section(t("SUPPORT"))

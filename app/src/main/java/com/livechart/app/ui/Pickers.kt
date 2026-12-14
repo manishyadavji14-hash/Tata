@@ -49,17 +49,20 @@ import com.livechart.app.data.NtesTrain
 import com.livechart.app.data.RecentSearch
 import kotlinx.coroutines.delay
 
-/** Blue code badge like "MZP" or "12801". */
+/** Tinted code badge like "MZP" or "12801" (lavender, or the given colour). */
 @Composable
-fun CodeBadge(text: String, minWidth: Int = 56) {
+fun CodeBadge(text: String, minWidth: Int = 56, color: Color? = null) {
+    val dark = isDarkUi()
+    val fg = color ?: if (dark) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFF34409A)
+    val bg = color?.let { soft(it, 0.14f) } ?: if (dark) MaterialTheme.colorScheme.primaryContainer else Color(0xFFE8EAFF)
     Box(
         Modifier
             .widthIn(min = minWidth.dp)
-            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+            .background(bg, RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text(text, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -112,8 +115,9 @@ fun TrainSearchDialog(
     catalog: List<com.livechart.app.data.TrainListItem>,
     onPick: (NtesTrain) -> Unit,
     onDismiss: () -> Unit,
+    initial: String = "",
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initial) }
     var remote by remember { mutableStateOf<List<NtesTrain>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     LaunchedEffect(query) {
@@ -189,9 +193,9 @@ fun TrainSearchDialog(
 }
 
 @Composable
-fun StationSearchDialog(recent: List<NtesStation>, onPick: (NtesStation) -> Unit, onDismiss: () -> Unit) {
+fun StationSearchDialog(recent: List<NtesStation>, onPick: (NtesStation) -> Unit, onDismiss: () -> Unit, initial: String = "") {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initial) }
     var local by remember { mutableStateOf<List<com.livechart.app.data.StationDb.Info>>(emptyList()) }
     var remote by remember { mutableStateOf<List<NtesStation>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }

@@ -3,16 +3,19 @@ package com.livechart.app.ui
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.outlined.EditCalendar
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
@@ -86,21 +89,42 @@ fun DayChips(date: LocalDate?, onDate: (LocalDate) -> Unit, modifier: Modifier =
     val today = todayIst()
     var pick by remember { mutableStateOf(false) }
     val quick = listOfNotNull(
-        if (yesterday) t("Yesterday") to today.minusDays(1) else null,
-        t("Today") to today,
-        t("Tomorrow") to today.plusDays(1),
+        if (yesterday) Triple(t("Yesterday"), today.minusDays(1), Icons.Outlined.History) else null,
+        Triple(t("Today"), today, Icons.Outlined.Today),
+        Triple(t("Tomorrow"), today.plusDays(1), Icons.Outlined.Event),
     )
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        quick.forEach { (label, d) -> FilterChip(selected = date == d, onClick = { onDate(d) }, label = { Text(label) }) }
+        quick.forEach { (label, d, icon) -> DayPill(label, icon, date == d) { onDate(d) } }
         val custom = date != null && quick.none { it.second == date }
-        FilterChip(
-            selected = custom,
-            onClick = { pick = true },
-            leadingIcon = { Icon(Icons.Default.CalendarMonth, null, Modifier.size(16.dp)) },
-            label = { Text(if (custom && date != null) date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) else t("Pick a date")) },
-        )
+        DayPill(
+            if (custom && date != null) date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) else t("Pick a date"),
+            Icons.Outlined.EditCalendar, custom,
+        ) { pick = true }
     }
     if (pick) PickDateDialog(date, onPick = { pick = false; onDate(it) }, onDismiss = { pick = false })
+}
+
+/** Outlined pill; chosen = green outline, green text and a light green fill. */
+@Composable
+fun DayPill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, selected: Boolean, onClick: () -> Unit) {
+    val green = Brand.green
+    androidx.compose.material3.Surface(
+        onClick = onClick, shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+        color = if (selected) soft(green, 0.10f) else androidx.compose.material3.MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) green else androidx.compose.material3.MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, null, Modifier.size(16.dp), tint = if (selected) green else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+            }
+            Text(
+                label, style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                color = if (selected) green else androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+        }
+    }
 }
 
 /** Solid button colours with white text. The theme's own text colour is dark in dark mode and was unreadable on these. */

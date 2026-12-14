@@ -32,9 +32,12 @@ class IrctcClient(context: Context) {
     @Volatile
     private var useBridge = false
 
+    // callTimeout caps a whole request, so a server that answers byte by byte cannot hold a scan forever.
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 8 })
         .build()
 
     private fun isBlocked(r: HttpResult) =
@@ -107,8 +110,12 @@ class IrctcClient(context: Context) {
         return r.body
     }
 
+    /**
+     * One HTTP request. It is asynchronous, so cancelling the coroutine (Stop, a time limit, leaving the screen)
+     * cancels the request at once instead of waiting for a slow server.
+     */
     private suspend fun direct(method: String, url: String, headers: Map<String, String>, body: String?): HttpResult =
-        withContext(Dispatchers.IO) {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
             val builder = Request.Builder().url(url)
                 .header("User-Agent", UA)
                 .header("Origin", BASE)
@@ -116,9 +123,23 @@ class IrctcClient(context: Context) {
                 .header("Accept-Language", "en-IN,en;q=0.9")
             headers.forEach { (k, v) -> builder.header(k, v) }
             if (method == "POST") builder.post((body ?: "{}").toRequestBody(JSON_TYPE)) else builder.get()
-            http.newCall(builder.build()).execute().use { resp ->
-                HttpResult(resp.code, resp.body?.string().orEmpty())
-            }
+            val call = http.newCall(builder.build())
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val r = try {
+                        response.use { HttpResult(it.code, it.body?.string().orEmpty()) }
+                    } catch (e: IOException) {
+                        if (cont.isActive) cont.resumeWith(Result.failure(e))
+                        return
+                    }
+                    if (cont.isActive) cont.resumeWith(Result.success(r))
+                }
+            })
         }
 
     private fun parseObject(text: String, what: String): JSONObject {

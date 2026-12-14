@@ -161,6 +161,19 @@ object StationDb {
         return best.values.sortedWith(compareBy({ it.second }, { it.first.name.length })).take(limit).map { it.first }
     }
 
+    /**
+     * The station for someone standing at (lat, lon): the nearest passenger station within 3 km,
+     * else the nearest big station within 25 km, else simply the nearest one.
+     */
+    fun nearest(lat: Double, lon: Double): Info? {
+        val here = lat to lon
+        val around = index().map { it.first }.filter { it.code !in OLD_CODES && it.lat != null && it.lon != null && it.lat in (lat - 0.3)..(lat + 0.3) && it.lon in (lon - 0.3)..(lon + 0.3) }
+            .map { it to km(here, it.lat!! to it.lon!!) }.sortedBy { it.second }
+        around.firstOrNull { it.second <= 3.0 }?.let { return it.first }
+        around.firstOrNull { (i, d) -> d <= 25.0 && (i.code in MAJOR || bigName.containsMatchIn(norm(i.name))) }?.let { return it.first }
+        return around.firstOrNull()?.first
+    }
+
     fun inBox(south: Double, north: Double, west: Double, east: Double): List<Info> =
         map.values.filter { it.code !in OLD_CODES && it.lat != null && it.lon != null && it.lat in south..north && it.lon in west..east }
 

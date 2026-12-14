@@ -67,17 +67,8 @@ import com.livechart.app.data.TimeUtil
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BlueTopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            titleContentColor = MaterialTheme.colorScheme.onPrimary,
-            navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-            actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        actions = { actions() },
-    )
+    // Same blue-to-teal bar as the rest of the app.
+    GradientTopBar(title, null, onBack) { actions() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

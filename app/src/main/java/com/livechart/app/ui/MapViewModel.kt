@@ -301,6 +301,8 @@ class MapViewModel : ViewModel() {
         val f = filter
         val fav = favourites
         val my = mine
+        val sr = sameRoute
+        val dir = routeDir
         publishJob?.cancel()
         publishJob = viewModelScope.launch {
             // Placing every train is real work; keep it off the main thread.
@@ -309,16 +311,87 @@ class MapViewModel : ViewModel() {
             trains = when (f) {
                 "fav" -> all.filter { it.trainNo in fav }
                 "mine" -> all.filter { it.trainNo in my || it.trainNo in fav }
+                "route" -> if (sr == null) all else all.filter { tr ->
+                    when (dir) {
+                        "onward" -> tr.trainNo in sr.onward
+                        "backward" -> tr.trainNo in sr.backward
+                        else -> tr.trainNo in sr.onward || tr.trainNo in sr.backward
+                    }
+                }
                 else -> all
             }
         }
     }
 
-    fun applyFilter(f: String) { filter = f; publish() }
+    fun applyFilter(f: String) {
+        if (f != "route") { routeJob?.cancel(); sameRoute = null }
+        filter = f
+        publish()
+    }
+
+    // ---------------------------------------------------------------- trains on the same route
+
+    /** Trains sharing a train's route: onward = same direction, backward = the other way. */
+    data class SameRoute(val trainNo: String, val name: String, val onward: Set<String>, val backward: Set<String>, val loading: Boolean)
+
+    var sameRoute by mutableStateOf<SameRoute?>(null)
+        private set
+    /** "both", "onward" or "backward". */
+    var routeDir by mutableStateOf("both")
+        private set
+    private var routeJob: Job? = null
+
+    /**
+     * Finds trains running on the selected train's route. Its big stations (first, last and up to three
+     * junctions in between) are paired up; NTES "trains between" for each pair, both ways, gives the
+     * onward and backward trains, and their live positions are then loaded.
+     */
+    fun showSameRoute(trainNo: String) {
+        val c = statusCache[trainNo] ?: return
+        val codes = c.status.stops.map { it.code }
+        if (codes.size < 2) return
+        val keys = routeStations(codes)
+        val name = StationDb.titleCase(c.status.trainName)
+        sameRoute = SameRoute(trainNo, name, setOf(trainNo), emptySet(), loading = true)
+        routeDir = "both"
+        filter = "route"
+        publish()
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            val onward = LinkedHashSet<String>().apply { add(trainNo) }
+            val backward = LinkedHashSet<String>()
+            kotlinx.coroutines.coroutineScope {
+                keys.zipWithNext().forEach { (a, b) ->
+                    launch { runCatching { gate.withPermit { Ntes.client.trainsBetween(a, b) } }.getOrNull()?.forEach { onward += it.number } }
+                    launch { runCatching { gate.withPermit { Ntes.client.trainsBetween(b, a) } }.getOrNull()?.forEach { backward += it.number } }
+                }
+            }
+            backward.removeAll(onward)
+            sameRoute = SameRoute(trainNo, name, onward.toSet(), backward.toSet(), loading = true)
+            publish()
+            fetchAll((onward + backward).take(70).map { it to null }, force = false)
+            sameRoute = sameRoute?.copy(loading = false)
+            publish()
+        }
+    }
+
+    fun setRouteDirection(d: String) { routeDir = d; publish() }
+
+    fun clearSameRoute() = applyFilter("all")
 
     companion object {
         /** How long the map must be still (fingers up) before trains in the new area are loaded. */
         const val SETTLE_MS = 2000L
+
+        /** First and last station plus up to three well-spread junctions in between, in route order. */
+        fun routeStations(codes: List<String>): List<String> {
+            if (codes.size <= 2) return codes
+            val inner = (1 until codes.lastIndex).filter { i ->
+                codes[i] in StationDb.MAJOR || StationDb.get(codes[i])?.name?.let { n -> n.endsWith(" Jn", true) || n.contains(" Jn ", true) } == true
+            }
+            val chosen = if (inner.size <= 3) inner else (1..3).map { k -> inner[(inner.size * k / 4).coerceIn(0, inner.lastIndex)] }
+            return (listOf(0) + chosen + codes.lastIndex).distinct().sorted().map { codes[it] }.distinct()
+        }
 
         /** Big junctions and terminals used when the map is zoomed out. */
         val MAJOR get() = StationDb.MAJOR

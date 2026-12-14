@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +66,10 @@ data class TrainSeats(
     val note: String? = null,
     /** Days NTES lists the train as cancelled, when the chosen date is not one of them. */
     val cancelOther: List<LocalDate> = emptyList(),
+    /** While checking: coaches read so far, of how many, and berths free on the stretch so far. */
+    val scanDone: Int = 0,
+    val scanTotal: Int = 0,
+    val freeSoFar: Int = 0,
 ) {
     val chartState get() = window?.state ?: ChartWindow.State.Unknown
     val notRunning get() = runs == false
@@ -235,7 +240,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             if (applyNotices(no, s, b, date)) return
             update(no) { it.copy(state = CheckState.Loading) }
             val read = ChartEngine.read(irctc, no, date, fromCode, 0, stretch = Triple(ChartEngine.stationIndex(s), b, d)) { p ->
-                update(no) { it.copy(percent = p.percent, message = p.retry ?: p.message) }
+                update(no) { it.copy(percent = p.percent, message = p.retry ?: p.message, scanDone = p.coachesDone, scanTotal = p.coaches.size, freeSoFar = p.vacantSoFar) }
             }
             val (vac, _) = ChartEngine.vacancies(read, s)
             val touching = vac.filter { Journey.touches(it, b, d) && (cls == null || it.cls == cls) }
@@ -283,13 +288,10 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
     val lblUnknown = t("Chart time unknown"); val lblLeft = t("Scheduled departure has passed")
     val lblNotRun = t("Does not run on this date"); val lblCancelled = t("Cancelled on this date")
     Scaffold(topBar = {
-        TopAppBar(
-            navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
-            title = { Column { Text(t("Vacant seats on all trains"), fontWeight = FontWeight.Bold); Text(t("Between two stations, after chart preparation"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) } },
-        )
+        GradientTopBar(t("Vacant seats on all trains"), t("Between two stations, after chart preparation"), onBack = { nav.back() })
     }) { pad ->
         LazyColumn(
-            Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -321,18 +323,11 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         listOf("SL", "3E", "3A", "2A", "1A", "CC", "EC", "2S").forEach { c -> FilterChip(selected = vm.cls == c, onClick = { vm.cls = c }, label = { Text(c) }) }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            val f = vm.from; val tt = vm.to
-                            if (f != null && tt != null) nav.rememberRoute(f, tt)
-                            vm.findTrains()
-                        },
-                        enabled = vm.from != null && vm.to != null && !vm.listing,
-                        modifier = Modifier.fillMaxWidth().height(50.dp), colors = solidButton(Indigo),
-                    ) {
-                        if (vm.listing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                        else { Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text(t("Find trains"), fontWeight = FontWeight.SemiBold) }
-                    }
+                    PrimaryCta(t("Find trains"), Icons.Default.Search, enabled = vm.from != null && vm.to != null, loading = vm.listing, onClick = {
+                        val f = vm.from; val tt = vm.to
+                        if (f != null && tt != null) nav.rememberRoute(f, tt)
+                        vm.findTrains()
+                    })
                 }
             }
             vm.error?.let { e -> item { SectionCard { Text(t(e), color = MaterialTheme.colorScheme.error) } } }
@@ -355,10 +350,14 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         }
                         if (vm.windowsLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                         Spacer(Modifier.height(8.dp))
-                        if (vm.checking) OutlinedButton(onClick = { vm.stop() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp)); Text(t("Stop")) }
+                        if (vm.checking) {
+                            OutlinedButton(onClick = { vm.stop() }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(50)) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp)); Text(t("Stop")) }
+                            Text(t("Checking keeps going if you leave this screen; a banner shows its progress."), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                        }
                         else Button(
-                            onClick = { vm.checkSelected() }, enabled = vm.selected.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth().height(48.dp), colors = solidButton(FreeTint),
+                            onClick = { vm.checkSelected() }, enabled = vm.selected.isNotEmpty(), shape = RoundedCornerShape(50),
+                            modifier = Modifier.fillMaxWidth().height(50.dp), colors = solidButton(Brand.green),
                         ) { Icon(Icons.Default.AirlineSeatReclineNormal, null); Spacer(Modifier.width(8.dp)); Text("${t("Check vacant seats")} (${vm.selected.size})", fontWeight = FontWeight.SemiBold) }
                         val done = vm.trains.filter { it.state == CheckState.Done }
                         if (done.isNotEmpty()) {
@@ -445,8 +444,9 @@ private fun TrainSeatsCard(vm: AllSeatsViewModel, ts: TrainSeats, onOpen: () -> 
             Checkbox(checked = sel, enabled = !cancelled, onCheckedChange = { vm.selected = if (it) vm.selected + tr.number else vm.selected - tr.number })
             CodeBadge(tr.number)
             Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr.name.toTitleCase(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The train name opens its live status, whatever the card itself does.
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = onLive)) {
+                Text(tr.name.toTitleCase(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Brand.blue)
                 Text(
                     "${TimeUtil.hhmmTo12h(tr.dep)} → ${TimeUtil.hhmmTo12h(tr.arr)}" + (durationText(tr.duration).takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -487,7 +487,13 @@ private fun TrainSeatsCard(vm: AllSeatsViewModel, ts: TrainSeats, onOpen: () -> 
                 Text(it, style = MaterialTheme.typography.labelSmall, color = PartTint)
             }
         }
-        if (ts.state == CheckState.Loading) LinearProgressIndicator(progress = { ts.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        if (ts.state == CheckState.Loading) {
+            LinearProgressIndicator(progress = { ts.percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), color = Brand.green)
+            if (ts.scanTotal > 0) Text(
+                t("Coach {0} of {1} · {2} free so far").withArgs("${ts.scanDone}", "${ts.scanTotal}", "${ts.freeSoFar}"),
+                style = MaterialTheme.typography.labelSmall, color = Brand.green, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp),
+            )
+        }
         if (ts.state == CheckState.Done) {
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

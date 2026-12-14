@@ -73,7 +73,7 @@ class WebBridge(private val context: Context) {
         """.trimIndent()
         withContext(Dispatchers.Main) { webView?.evaluateJavascript(script, null) }
         return try {
-            withTimeout(45_000) { deferred.await() }
+            withTimeout(30_000) { deferred.await() }
         } finally {
             pending.remove(id)
         }

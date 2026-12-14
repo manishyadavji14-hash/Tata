@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -53,8 +54,8 @@ private enum class SeatFilter { All, Whole, Part, Booked, Unknown }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
-    BackHandler { vm.clearResult() }
+fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}) {
+    BackHandler { vm.leaveResult() }
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var pathClass by rememberSaveable { mutableStateOf<String?>(null) }
@@ -88,59 +89,50 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}) {
     val berthRows = remember(r, vm.coachCharts) { BerthRows.build(r, vm.coachCharts) }
     val vacantCount = remember(berthRows) { berthRows.count { it.state == BerthState.FullFree || it.state == BerthState.PartFree } }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = { vm.clearResult() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
-                title = {
-                    Column {
-                        Text(t("Journey options"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${r.composition.trainNo} · ${r.code(b)} → ${r.code(d)} · ${vm.date}",
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        )
+    val dayText = vm.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH))
+    Scaffold { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // Gradient header with the three coloured tabs sitting on it.
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)).background(Brand.header)) {
+                GradientTopBar(t("Journey options"), "${r.composition.trainNo} · ${r.code(b)} → ${r.code(d)} · $dayText", onBack = { vm.leaveResult() }) {
+                    GlassPill(t("Ask AI"), "✨", onAsk)
+                    IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh"), tint = Color.White) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null, tint = Color.White) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text(t("Live status")) }, leadingIcon = { Icon(Icons.Default.ShareLocation, null) }, onClick = { menu = false; onLive() })
+                            DropdownMenuItem(text = { Text(t("Deboarding chart")) }, leadingIcon = { Icon(Icons.Default.DirectionsWalk, null) }, onClick = { menu = false; tab = 3 })
+                            DropdownMenuItem(text = { Text(t("Chart history")) }, leadingIcon = { Icon(Icons.Default.History, null) }, onClick = { menu = false; tab = 4 })
+                            DropdownMenuItem(text = { Text(t("Coach layout")) }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { menu = false; layoutFor = 0 })
+                        }
                     }
-                },
-                actions = {
-                    FilledTonalButton(onClick = onAsk, contentPadding = PaddingValues(horizontal = 10.dp)) { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Ask AI")) }
-                    IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh")) }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(t("Deboarding chart")) }, leadingIcon = { Icon(Icons.Default.DirectionsWalk, null) }, onClick = { menu = false; tab = 3 })
-                        DropdownMenuItem(text = { Text(t("Chart history")) }, leadingIcon = { Icon(Icons.Default.History, null) }, onClick = { menu = false; tab = 4 })
-                        DropdownMenuItem(text = { Text(t("Coach layout")) }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { menu = false; layoutFor = 0 })
-                    }
-                },
-            )
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (vm.loading) {
-                LinearProgressIndicator(progress = { vm.loadProgress.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                Text(t(vm.loadProgress.retry ?: vm.loadProgress.message), Modifier.padding(horizontal = 14.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
-                    color = if (vm.loadProgress.retry != null) PartTint else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                    ColorTabs(
+                        listOf(
+                            ColorTab(t("Overview"), Icons.Default.Insights, Brand.blue),
+                            ColorTab(t("Paths"), Icons.Default.AltRoute, Brand.lavender, paths.size),
+                            ColorTab(t("All Seats"), Icons.Default.AirlineSeatReclineNormal, Brand.peach, vacantCount),
+                        ),
+                        if (tab > 2) -1 else tab,
+                    ) { tab = it }
+                }
             }
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillTabs(
-                    if (tab > 2) -1 else tab,
-                    listOf(
-                        Triple(t("Overview"), Icons.Default.Insights, null),
-                        Triple(t("Paths"), Icons.Default.AltRoute, paths.size),
-                        Triple(t("All Seats"), Icons.Default.AirlineSeatReclineNormal, vacantCount),
-                    ),
-                ) { tab = it }
-                if (tab > 2) AssistChip(onClick = { tab = 0 }, label = { Text(if (tab == 3) t("Deboarding chart") else t("Chart history")) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) })
-            }
+            if (tab > 2) AssistChip(onClick = { tab = 0 }, label = { Text(if (tab == 3) t("Deboarding chart") else t("Chart history")) },
+                trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) }, modifier = Modifier.padding(horizontal = 12.dp))
+            // Still reading coaches: what is shown is what has been found so far, and it updates by itself.
+            if (vm.loading) ScanningStrip(vm)
             LazyColumn(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 vm.error?.let { e -> item { Text(t(e), color = MaterialTheme.colorScheme.error) } }
-                item { TrainAlertBanner(r.composition.trainNo) }
+                item { TrainAlertBanner(r.composition.trainNo, runStart = com.livechart.app.data.TimeUtil.parseNtesDate(r.composition.trainStartDate)) }
                 if (tab <= 2) item { ChartStatusCard(vm, r) { info = true } }
                 when (tab) {
-                    0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake,
+                    0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake, vacantCount,
+                        onLive = onLive,
                         onPaths = { tab = 1 },
                         onSeats = { f, cls -> seatView = if (f == SeatFilter.Whole || f == SeatFilter.Part) SeatView.Vacant else SeatView.All; seatClass = cls; selectedCoach = null; tab = 2 },
                         onCoach = { i -> layoutFor = i },
@@ -273,6 +265,8 @@ private fun LazyListScope.overview(
     pathCount: Int,
     coachCounts: List<com.livechart.app.domain.CoachCount>,
     rake: List<RakeCoach>,
+    seatCount: Int,
+    onLive: () -> Unit,
     onPaths: () -> Unit,
     onSeats: (SeatFilter, String?) -> Unit,
     onCoach: (Int) -> Unit,
@@ -282,23 +276,55 @@ private fun LazyListScope.overview(
     val legs = Journey.freePerLeg(r.vacancies, b, d)
     item {
         SectionCard {
-            Text(t("YOUR JOURNEY"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-            Text("${r.stations[b].name} → ${r.stations[d].name}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("${r.composition.trainNo} ${r.composition.trainName.ifBlank { r.schedule.trainName }} · ${r.stations[b].departure} → ${r.stations[d].arrival}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The train itself: tapping it opens its live status.
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onLive).padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${r.composition.trainNo} · ${r.composition.trainName.ifBlank { r.schedule.trainName }.uppercase()}",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                Surface(color = soft(Brand.blue, 0.10f), shape = RoundedCornerShape(50)) {
+                    Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ShareLocation, null, Modifier.size(14.dp), tint = Brand.blue)
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("Live status"), style = MaterialTheme.typography.labelMedium, color = Brand.blue, fontWeight = FontWeight.Bold)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Brand.blue)
+                    }
+                }
+            }
+            Text(
+                "${r.stations[b].name.uppercase()} (${r.code(b)}) → ${r.stations[d].name.uppercase()} (${r.code(d)})",
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp),
+            )
+            val dep = r.stations[b].departure
+            val arr = r.stations[d].arrival
+            val mins = run {
+                fun tod(x: String) = Regex("""(\d{1,2}):(\d{2})""").find(x)?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+                val a = tod(dep); val z = tod(arr)
+                if (a == null || z == null) null else ((r.stations[d].day - r.stations[b].day) * 1440 + z - a).takeIf { it > 0 }
+            }
+            Text(
+                "$dep → $arr" + (mins?.let { m -> " (${m / 60}h ${m % 60}m)" } ?: ""),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("$whole", t("berths free the whole way"), FreeTint, Modifier.weight(1f)) { onSeats(SeatFilter.Whole, null) }
-                StatTile("$part", t("free for part of the way"), Color(0xFF5C6BC0), Modifier.weight(1f)) { onSeats(SeatFilter.Part, null) }
+                GradientStat("$whole", "✓ " + t("Berths free the whole way"), listOf(Color(0xFF2BBE7D), Color(0xFF13905A)), Modifier.weight(1f)) { onSeats(SeatFilter.Whole, null) }
+                GradientStat("$part", t("Free for part of the way"), listOf(Color(0xFF7180F6), Color(0xFF4A3FCF)), Modifier.weight(1f)) { onSeats(SeatFilter.Part, null) }
             }
             Spacer(Modifier.height(14.dp))
             LegBar(r, legs)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onPaths, modifier = Modifier.weight(1.3f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo, contentColor = androidx.compose.ui.graphics.Color.White)) {
-                    Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("${t("See")} $pathCount ${t("journey paths")}", maxLines = 1)
+                Button(onClick = onPaths, modifier = Modifier.weight(1.25f).height(48.dp), shape = RoundedCornerShape(50), colors = solidButton(Brand.blue), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                    Text("${t("See")} $pathCount ${t(if (pathCount == 1) "journey path" else "journey paths")}", maxLines = 1, fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(onClick = { onSeats(SeatFilter.All, null) }, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Icon(Icons.Default.AirlineSeatReclineNormal, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("All Seats"), maxLines = 1)
+                OutlinedButton(onClick = { onSeats(SeatFilter.All, null) }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Default.AirlineSeatReclineNormal, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("${t("All Seats")} ($seatCount)", maxLines = 1, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -350,21 +376,25 @@ private fun LazyListScope.overview(
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 coachCounts.forEachIndexed { i, c ->
-                    val col = when { c.whole > 0 -> FreeTint; c.part > 0 -> PartTint; else -> UnknownTint }
+                    val failed = r.failedCoaches.any { it == "${c.cls}|${c.coach}" }
+                    val col = when { failed -> BookedTint; c.whole > 0 -> FreeTint; c.part > 0 -> PartTint; else -> UnknownTint }
                     Surface(
-                        onClick = { onCoach(i) }, shape = RoundedCornerShape(10.dp),
-                        color = col.copy(alpha = 0.10f), border = BorderStroke(if (c.whole > 0) 2.dp else 1.dp, col.copy(alpha = if (c.whole > 0) 1f else 0.4f)),
+                        onClick = { onCoach(i) }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(if (c.whole > 0 || failed) 1.5.dp else 1.dp, col.copy(alpha = if (c.whole > 0 || failed) 0.9f else 0.35f)),
                     ) {
-                        Column(Modifier.width(56.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(c.coach, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            Text("${c.whole}", color = col, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            if (c.part > 0) Text("+${c.part}", color = PartTint, style = MaterialTheme.typography.labelSmall)
+                        Row(Modifier.padding(start = 8.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(c.coach, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(5.dp))
+                            Box(Modifier.background(if (c.whole > 0) col else soft(col, 0.16f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                                Text(if (failed) "!" else "${c.whole}", color = if (c.whole > 0) Color.White else col, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            if (c.part > 0) Text(" +${c.part}", style = MaterialTheme.typography.labelSmall, color = PartTint, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(t("Big number: free the whole way. +N: free part of the way. Thick green border: has whole-way berths."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(t("Tap any coach to see vacant berths. Highlighted numbers show berths free the whole way, +N part of the way, ! not loaded."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -425,12 +455,12 @@ private fun FreeAlongRoute(r: ChartResult, legs: IntArray) {
     if (legs.isEmpty()) return
     val b = r.boardIdx
     val max = (legs.maxOrNull() ?: 0).coerceAtLeast(1)
-    val line = MaterialTheme.colorScheme.primary
+    val line = FreeTint
     val grid = MaterialTheme.colorScheme.outlineVariant
     SectionCard {
         val tight = legs.withIndex().minByOrNull { it.value }!!
         SectionHeader(t("How free it stays"), t("Berths free on each leg of your journey")) {
-            Pill("${t("Max")} $max", FreeTint)
+            Text(t("Max {0} free").withArgs("$max"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(10.dp))
         Row {
@@ -448,6 +478,9 @@ private fun FreeAlongRoute(r: ChartResult, legs: IntArray) {
                     val y = size.height * (1f - v.toFloat() / max)
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
+                // Soft green fill under the line.
+                val fill = Path().apply { addPath(path); lineTo(if (n > 1) (n - 1) * step else size.width / 2, size.height); lineTo(0f, size.height); close() }
+                drawPath(fill, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(line.copy(alpha = 0.28f), line.copy(alpha = 0.02f))))
                 drawPath(path, line, style = Stroke(5f, cap = StrokeCap.Round))
                 legs.forEachIndexed { i, v ->
                     val x = if (n > 1) i * step else size.width / 2
@@ -943,3 +976,41 @@ private fun seg(key: String): String {
     val p = key.split("|")
     return if (p.size >= 5) "${p[1]} berth ${p[2]} (${p[0]}) ${p[3]}→${p[4]}" else key
 }
+
+/** Filled gradient tile with a big white number. */
+@Composable
+private fun GradientStat(value: String, label: String, colors: List<Color>, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(androidx.compose.ui.graphics.Brush.linearGradient(colors)).clickable(onClick = onClick).padding(14.dp)) {
+        Column {
+            Text(value, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = Color.White.copy(alpha = 0.95f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** Shown while coaches are still being read: the numbers on screen grow as each coach loads. */
+@Composable
+private fun ScanningStrip(vm: AppViewModel) {
+    val p = vm.loadProgress
+    Surface(color = soft(Brand.blue, 0.10f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Column {
+            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Brand.blue)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (p.step >= 3 && p.coaches.isNotEmpty()) t("Still reading coaches · {0} of {1} done").withArgs("${p.coachesDone}", "${p.coaches.size}") else t(p.retry ?: p.message.ifEmpty { "Starting…" }),
+                        style = MaterialTheme.typography.labelLarge, color = Brand.blue, fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (vm.result?.scanning == true) t("Seats appear here as each coach loads. You can keep looking.") else t("Showing the last check until the new one is done."),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { vm.cancelLoad() }) { Text(t("Stop")) }
+            }
+            LinearProgressIndicator(progress = { p.percent / 100f }, modifier = Modifier.fillMaxWidth(), color = Brand.blue, trackColor = Color.Transparent)
+        }
+    }
+}
+

@@ -39,6 +39,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var hindi by mutableStateOf(store.language == "hi")
         private set
+    var themeMode by mutableStateOf(store.theme)
+        private set
+
+    fun changeTheme(mode: String) {
+        themeMode = mode
+        store.theme = mode
+    }
     var notifications by mutableStateOf(store.notifications)
         private set
     var reminders by mutableStateOf(store.journeyReminders)

@@ -44,14 +44,17 @@ val Indigo = Color(0xFF283593)
 /** Card with a soft border, used for every section. */
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    val shape = RoundedCornerShape(20.dp)
+    // Light screens: white card with a soft shadow. Dark screens: shadows do not show, so a thin border instead.
+    val dark = isDarkUi()
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.6f else 0.35f))
+    val lift = if (dark) 0.dp else 2.dp
     if (onClick != null) {
-        Surface(onClick = onClick, shape = shape, border = border, color = MaterialTheme.colorScheme.surface, modifier = modifier.fillMaxWidth()) {
+        Surface(onClick = onClick, shape = shape, border = border, color = MaterialTheme.colorScheme.surface, shadowElevation = lift, modifier = modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), content = content)
         }
     } else {
-        Surface(shape = shape, border = border, color = MaterialTheme.colorScheme.surface, modifier = modifier.fillMaxWidth()) {
+        Surface(shape = shape, border = border, color = MaterialTheme.colorScheme.surface, shadowElevation = lift, modifier = modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), content = content)
         }
     }

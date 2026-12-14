@@ -13,21 +13,28 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 /** Step-by-step progress for the "Finding vacant seats…" screen. */
 data class LoadProgress(
-    /** 0 schedule, 1 composition, 2 coaches, 3 vacancy lists, 4 journey paths, 5 done. */
+    /** 0 schedule, 1 composition, 2 vacancy lists, 3 coach charts, 4 journey paths, 5 done. */
     val step: Int = 0,
     val percent: Int = 0,
     val message: String = "",
     val retry: String? = null,
     val classesTotal: Int = 0,
     val classesDone: Int = 0,
-    /** coach -> berths free on the user's stretch (null = loading, -1 = failed). */
+    /** coach -> berths free on the user's stretch (null = not known yet, -1 = failed). */
     val coaches: List<Pair<String, Int?>> = emptyList(),
     val coachesDone: Int = 0,
     val vacantSoFar: Int = 0,
+    /** Coaches whose full chart has been read (their numbers are final). */
+    val read: Set<String> = emptySet(),
+    /** Coaches being read right now. */
+    val inFlight: Set<String> = emptySet(),
+    /** When anything last changed, to tell a slow IRCTC from a stuck one. */
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 /** Result of reading a chart, before journey planning. */
@@ -43,18 +50,32 @@ data class ChartRead(
     val failedCoaches: List<String> = emptyList(),
     /** False when an older chart was chosen, so full coach charts (always the latest) were not merged. */
     val usedCoachCharts: Boolean = true,
+    /** True while coaches are still being read; the rows so far are already usable. */
+    val partial: Boolean = false,
 )
 
 /**
  * Reads a train's chart the way the IRCTC chart page does, but completely:
- *  1. every coach's full chart (coachComposition): each berth with its booked and
- *     free segments and the quota of each segment. This is the only place berths
- *     held under quotas like TTE show up, and it gives booked counts;
- *  2. each class's vacant-berth list (vacantBerth) for the chosen chart, used
- *     as a second source and as a fallback when a coach chart fails.
- * Every request is retried up to 3 times by the client.
+ *  1. each class's vacant-berth list (vacantBerth) for the chosen chart: a few quick calls that give a first
+ *     answer within seconds;
+ *  2. every coach's full chart (coachComposition): each berth with its booked and free segments and the quota
+ *     of each segment. This is the only place berths held under quotas like TTE show up.
+ * `onPartial` gets the rows found so far after step 1 and after every coach, so screens can show seats while
+ * the rest is still loading. Every request is retried by the client, and no single coach or class can hold
+ * the scan for more than [PER_CALL_MS]; ones that run out of time are listed as not loaded and can be retried.
  */
 object ChartEngine {
+
+    /** Longest wait for one coach chart or class list, including the client's retries. */
+    const val PER_CALL_MS = 60_000L
+
+    private fun freeRows(charts: Map<String, List<CoachBerth>>): List<VacantRow> = charts.flatMap { (key, berths) ->
+        val (cls, coach) = key.split("|").let { it[0] to it[1] }
+        berths.flatMap { b ->
+            b.segments.filter { !it.occupied && it.from.isNotEmpty() && it.to.isNotEmpty() }
+                .map { s -> VacantRow(coach, cls, b.berthNo, b.code, b.cabin, s.from, s.to, s.quota) }
+        }
+    }
 
     suspend fun read(
         client: IrctcClient,
@@ -66,12 +87,14 @@ object ChartEngine {
         known: Composition? = null,
         onlyCoaches: Set<String>? = null,
         stretch: Triple<Map<String, Int>, Int, Int>? = null,
+        onPartial: ((ChartRead) -> Unit)? = null,
         progress: (LoadProgress) -> Unit = {},
     ): ChartRead {
         var p = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
         progress(p)
         val lock = Any()
-        client.onRetry = { n, _ -> synchronized(lock) { p = p.copy(retry = "IRCTC is slow to respond. Retrying ($n of 3)…") }; progress(p) }
+        fun emit(next: LoadProgress) { synchronized(lock) { p = next.copy(updatedAt = System.currentTimeMillis()) }; progress(p) }
+        client.onRetry = { n, _ -> emit(p.copy(retry = "IRCTC is slow to respond. Retrying ($n of 3)…")) }
         try {
             val comp = known ?: client.composition(trainNo, date.toString(), boardCode)
             val latest = if (comp.chartTwoDate != null) 2 else 1
@@ -80,79 +103,107 @@ object ChartEngine {
             val coaches = comp.coaches.filter { (onlyClasses == null || it.cls in onlyClasses) && (onlyCoaches == null || "${it.cls}|${it.name}" in onlyCoaches) }
             val classes = coaches.map { it.cls }.distinct().filter { onlyClasses == null || it in onlyClasses }
             val counts = LinkedHashMap<String, Int?>().apply { coaches.forEach { put(it.name, null) } }
-            p = p.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, message = "Reading the chart · coach 0 of ${coaches.size}", coaches = counts.toList())
-            progress(p)
 
-            val gate = Semaphore(4)
-            val charts = HashMap<String, List<CoachBerth>>()
-            val failedCoaches = ArrayList<String>()
-            var vacant = 0
-            if (useCoach) coroutineScope {
-                coaches.map { c ->
-                    async {
-                        gate.withPermit {
-                            val key = "${c.cls}|${c.name}"
-                            val list = runCatching { client.coachLayout(trainNo, boardCode, comp, c.name, c.cls) }.getOrNull()
-                            synchronized(lock) {
-                                if (list == null) { failedCoaches += key; counts[c.name] = -1 } else {
-                                    charts[key] = list
-                                    val n = stretch?.let { (idx, b, d) -> list.count { chartState(it, idx, b, d).let { s -> s == BerthState.FullFree || s == BerthState.PartFree } } }
-                                        ?: list.count { it.segments.any { s -> !s.occupied } }
-                                    counts[c.name] = n
-                                    vacant += n
-                                }
-                                val done = p.coachesDone + 1
-                                p = p.copy(coachesDone = done, percent = 12 + 63 * done / coaches.size.coerceAtLeast(1), coaches = counts.toList(),
-                                    vacantSoFar = vacant, retry = null, message = "Reading the chart · coach $done of ${coaches.size}")
-                            }
-                            progress(p)
-                        }
-                    }
-                }.awaitAll()
+            // Is a vacant row on the user's stretch? (Without a stretch every row counts.)
+            fun onStretch(from: String, to: String): Boolean {
+                val (idx, b, d) = stretch ?: return true
+                val f = idx[from] ?: return false
+                val t = idx[to] ?: return false
+                return f < d && t > b
             }
 
-            p = p.copy(step = 3, percent = 78, message = "Checking vacancy lists" + if (chartType == 2) " (second chart)" else " (first chart)")
-            progress(p)
+            // 1) Class vacancy lists: one call per class, a quick first answer.
+            emit(p.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, coaches = counts.toList(),
+                message = "Checking vacancy lists" + if (chartType == 2) " (second chart)" else " (first chart)"))
+            val gate = Semaphore(4)
             val failedClasses = ArrayList<String>()
+            val listFree = HashMap<String, Int>() // coach -> berths free on the stretch, from the lists
             val listRows: List<VacantRow> = coroutineScope {
                 classes.map { cls ->
                     async {
                         gate.withPermit {
-                            val r = try {
-                                client.vacantBerths(trainNo, boardCode, comp, cls, chartType)
-                            } catch (e: IrctcException) {
-                                if (e.message?.contains("vacant", ignoreCase = true) != true) synchronized(lock) { failedClasses.add(cls) }
-                                emptyList()
-                            } catch (e: Exception) {
-                                synchronized(lock) { failedClasses.add(cls) }
-                                emptyList()
-                            }
-                            synchronized(lock) {
-                                p = p.copy(classesDone = p.classesDone + 1, percent = 78 + 12 * (p.classesDone + 1) / classes.size.coerceAtLeast(1))
-                                if (!useCoach) {
-                                    val byCoach = r.groupingBy { it.coach }.eachCount()
-                                    comp.coaches.filter { it.cls == cls }.forEach { c -> counts[c.name] = byCoach[c.name] ?: 0 }
-                                    p = p.copy(coaches = counts.toList())
+                            var failed = false
+                            val r = withTimeoutOrNull(PER_CALL_MS) {
+                                try {
+                                    client.vacantBerths(trainNo, boardCode, comp, cls, chartType)
+                                } catch (e: IrctcException) {
+                                    // "No vacant berth" is an answer, not a failure.
+                                    if (e.message?.contains("vacant", ignoreCase = true) != true) failed = true
+                                    emptyList()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    failed = true
+                                    emptyList()
                                 }
+                            } ?: run { failed = true; emptyList() }
+                            synchronized(lock) {
+                                if (failed) failedClasses.add(cls)
+                                r.filter { onStretch(it.from, it.to) }.groupBy { it.coach }.forEach { (coach, rows) ->
+                                    listFree[coach] = (listFree[coach] ?: 0) + rows.map { it.berthNo }.distinct().size
+                                }
+                                // A class whose list failed stays "not known" until its coach charts are read.
+                                if (!failed) comp.coaches.filter { it.cls == cls && it.name in counts }.forEach { c -> if (counts[c.name] == null) counts[c.name] = listFree[c.name] ?: 0 }
                             }
-                            progress(p)
+                            val done = p.classesDone + 1
+                            emit(p.copy(classesDone = done, percent = 12 + 18 * done / classes.size.coerceAtLeast(1), coaches = counts.toList(),
+                                vacantSoFar = listFree.values.sum(), retry = null))
                             r
                         }
                     }
                 }.awaitAll().flatten()
             }
+            onPartial?.invoke(ChartRead(comp, chartType, listRows, failedClasses.sorted(), emptyMap(), emptyList(), useCoach, partial = useCoach && coaches.isNotEmpty()))
 
-            // Free segments from the full coach charts (includes quota-held berths such as TTE).
-            val chartRows = charts.flatMap { (key, berths) ->
-                val (cls, coach) = key.split("|").let { it[0] to it[1] }
-                berths.flatMap { b ->
-                    b.segments.filter { !it.occupied && it.from.isNotEmpty() && it.to.isNotEmpty() }
-                        .map { s -> VacantRow(coach, cls, b.berthNo, b.code, b.cabin, s.from, s.to, s.quota) }
+            // 2) Every coach's full chart (adds berths held under quotas such as TTE).
+            val charts = HashMap<String, List<CoachBerth>>()
+            val failedCoaches = ArrayList<String>()
+            val chartFree = HashMap<String, Int>()
+            val readSet = LinkedHashSet<String>()
+            val inFlight = LinkedHashSet<String>()
+            fun soFar() = counts.keys.sumOf { c -> chartFree[c] ?: listFree[c] ?: 0 }
+            if (useCoach && coaches.isNotEmpty()) {
+                emit(p.copy(step = 3, percent = 30, message = "Reading the chart · coach 0 of ${coaches.size}"))
+                coroutineScope {
+                    coaches.map { c ->
+                        async {
+                            gate.withPermit {
+                                val key = "${c.cls}|${c.name}"
+                                synchronized(lock) { inFlight += c.name }
+                                emit(p.copy(inFlight = inFlight.toSet(), message = "Reading coach ${c.name} · ${p.coachesDone} of ${coaches.size} done"))
+                                val list = withTimeoutOrNull(PER_CALL_MS) {
+                                    try { client.coachLayout(trainNo, boardCode, comp, c.name, c.cls) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                                }
+                                val snapshot: ChartRead
+                                synchronized(lock) {
+                                    inFlight -= c.name
+                                    if (list == null) {
+                                        failedCoaches += key
+                                        if (counts[c.name] == null) counts[c.name] = -1
+                                    } else {
+                                        charts[key] = list
+                                        val n = stretch?.let { (idx, b, d) -> list.count { chartState(it, idx, b, d).let { s -> s == BerthState.FullFree || s == BerthState.PartFree } } }
+                                            ?: list.count { it.segments.any { s -> !s.occupied } }
+                                        chartFree[c.name] = n
+                                        counts[c.name] = n
+                                        readSet += c.name
+                                    }
+                                    snapshot = ChartRead(comp, chartType, freeRows(charts) + listRows, failedClasses.sorted(), HashMap(charts), failedCoaches.sorted(), useCoach, partial = true)
+                                }
+                                val done = p.coachesDone + 1
+                                emit(p.copy(coachesDone = done, percent = 30 + 60 * done / coaches.size.coerceAtLeast(1), coaches = counts.toList(),
+                                    vacantSoFar = soFar(), retry = null, read = readSet.toSet(), inFlight = inFlight.toSet(),
+                                    message = "Reading the chart · coach $done of ${coaches.size}"))
+                                onPartial?.invoke(snapshot)
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
+
             // A class counts as failed only if neither source could read it.
             val reallyFailed = failedClasses.filter { cls -> comp.coaches.filter { it.cls == cls }.all { "${it.cls}|${it.name}" in failedCoaches || !useCoach } }
-            return ChartRead(comp, chartType, chartRows + listRows, reallyFailed.sorted(), charts, failedCoaches.sorted(), useCoach)
+            return ChartRead(comp, chartType, freeRows(charts) + listRows, reallyFailed.sorted(), charts, failedCoaches.sorted(), useCoach)
         } finally {
             client.onRetry = null
         }

@@ -50,6 +50,8 @@ data class ChartResult(
     val coachCharts: Map<String, List<com.livechart.app.data.CoachBerth>> = emptyMap(),
     val failedCoaches: List<String> = emptyList(),
     val usedCoachCharts: Boolean = true,
+    /** True while coaches are still being read: what is shown is what has been found so far. */
+    val scanning: Boolean = false,
 ) {
     val stations get() = schedule.stations
     fun code(i: Int) = stations[i].code
@@ -91,6 +93,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var autoRefresh by mutableStateOf(false)
         private set
+
+    /** While a scan runs, show the seats found so far (updating live) instead of the loading screen. */
+    var showPartial by mutableStateOf(false)
+    /** The user chose "Check in background": keep scanning and tell them when it is done. */
+    var scanInBackground by mutableStateOf(false)
+        private set
+    /** A background scan finished and the result has not been looked at yet. */
+    var scanReady by mutableStateOf(false)
+        private set
+
+    fun runInBackground() { scanInBackground = true }
+
+    fun seenScan() { scanReady = false }
 
     /** Full coach charts loaded on demand, keyed "cls|coach". */
     var coachCharts by mutableStateOf<Map<String, List<com.livechart.app.data.CoachBerth>>>(emptyMap())
@@ -218,6 +233,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         error = null
     }
 
+    /** Back from the results: while a first scan runs, go back to its progress screen; otherwise leave. */
+    fun leaveResult() {
+        if (loading && result?.scanning == true) { showPartial = false; return }
+        if (loading) cancelLoad()
+        clearResult()
+    }
+
     fun search() {
         val s = schedule ?: return
         val b = boarding ?: return
@@ -234,14 +256,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.lastFrom = named(bi)
         store.lastTo = named(di)
         rememberJourney(s, bi, di)
+        // A new search replaces a scan that is still running (for example one left in the background).
+        stopRunningScan()
+        scanInBackground = false
         fetchJob = viewModelScope.launch { fetch(s, bi, di) }
     }
 
     private var fetchJob: Job? = null
 
     fun cancelLoad() {
+        stopRunningScan()
+        scanInBackground = false
+        com.livechart.app.work.Notifier.cancel(getApplication(), SCAN_NOTIFICATION)
+    }
+
+    /** Each scan has an id; a stopped or replaced scan can no longer change what is on screen. */
+    private var scanId = 0
+    private var partialJob: Job? = null
+
+    private fun stopRunningScan() {
         fetchJob?.cancel()
+        partialJob?.cancel()
+        scanId++
         loading = false
+        result?.takeIf { it.scanning }?.let { result = it.copy(scanning = false) }
     }
 
     private fun rememberJourney(s: Schedule, bi: Int, di: Int) {
@@ -271,7 +309,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         val r = result ?: return
-        viewModelScope.launch { fetch(r.schedule, r.boardIdx, r.destIdx) }
+        stopRunningScan()
+        fetchJob = viewModelScope.launch { fetch(r.schedule, r.boardIdx, r.destIdx) }
     }
 
     fun selectChart(choice: Int) {
@@ -322,8 +361,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = result ?: return
         val prev = lastRead ?: return
         if ((r.failedClasses.isEmpty() && r.failedCoaches.isEmpty()) || loading) return
-        viewModelScope.launch {
+        val id = ++scanId
+        fetchJob = viewModelScope.launch {
             loading = true
+            showPartial = true
             error = null
             try {
                 val classes = (r.failedClasses + r.failedCoaches.map { it.substringBefore("|") }).toSet()
@@ -334,56 +375,128 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     rows = prev.rows + again.rows, failedClasses = again.failedClasses,
                     coachCharts = prev.coachCharts + again.coachCharts, failedCoaches = again.failedCoaches,
                 )
-                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true)
+                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true, scan = id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
+                if (id == scanId) error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
             } finally {
-                loading = false
+                if (id == scanId) loading = false
             }
         }
     }
 
-    private suspend fun publish(s: Schedule, bi: Int, di: Int, read: ChartRead, saveHistory: Boolean) {
-        lastRead = read
-        loadProgress = loadProgress.copy(step = 4, percent = 95, message = "Computing journey paths")
-        val (vacancies, skipped) = ChartEngine.vacancies(read, s)
-        val comp = read.composition
+    private suspend fun publish(s: Schedule, bi: Int, di: Int, read: ChartRead, saveHistory: Boolean, partial: Boolean = false, scan: Int = -1) {
+        if (!partial) {
+            lastRead = read
+            loadProgress = loadProgress.copy(step = 4, percent = 95, message = "Computing journey paths")
+        }
+        val home0 = homeClass
+        // Journey planning is real work on big trains; keep it off the main thread so the screen stays smooth.
+        val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val (vacancies, skipped) = ChartEngine.vacancies(read, s)
+            val comp = read.composition
+            val classes = comp.coaches.map { it.cls }.distinct()
+            val home = home0?.takeIf { it in classes }
+            ChartResult(
+                schedule = s, composition = comp, boardIdx = bi, destIdx = di, chartType = read.chartType, homeClass = home,
+                vacancies = vacancies,
+                fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
+                partialSeats = Planner.partialSeats(vacancies, bi, di),
+                plans = Planner.planOptions(vacancies, bi, di, home),
+                fetchedAt = System.currentTimeMillis(), skippedRows = skipped, failedClasses = read.failedClasses, history = emptyList(),
+                coachCharts = read.coachCharts, failedCoaches = read.failedCoaches, usedCoachCharts = read.usedCoachCharts,
+                scanning = partial,
+            )
+        }
+        // A scan that was stopped or replaced meanwhile must not show its rows.
+        if (scan >= 0 && scan != scanId) return
         val boardCode = s.stations[bi].code
-        val now = System.currentTimeMillis()
         val hist = if (saveHistory) history.add(
-            trainNo, comp.trainStartDate, boardCode,
-            Snapshot(now, read.chartType, comp.remote, vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
+            trainNo, built.composition.trainStartDate, boardCode,
+            Snapshot(built.fetchedAt, read.chartType, built.composition.remote, built.vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
         ) else result?.history.orEmpty()
-        val classes = comp.coaches.map { it.cls }.distinct()
-        val home = homeClass?.takeIf { it in classes }
-        result = ChartResult(
-            schedule = s, composition = comp, boardIdx = bi, destIdx = di, chartType = read.chartType, homeClass = home,
-            vacancies = vacancies,
-            fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
-            partialSeats = Planner.partialSeats(vacancies, bi, di),
-            plans = Planner.planOptions(vacancies, bi, di, home),
-            fetchedAt = now, skippedRows = skipped, failedClasses = read.failedClasses, history = hist,
-            coachCharts = read.coachCharts, failedCoaches = read.failedCoaches, usedCoachCharts = read.usedCoachCharts,
+        result = built.copy(history = hist)
+        coachCharts = coachCharts + read.coachCharts
+        if (!partial) {
+            result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
+            loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
+        }
+    }
+
+    private var lastNotified = 0L
+
+    /** While scanning in the background with the app closed: a quiet notification with the progress. */
+    private fun notifyProgress(p: LoadProgress) {
+        if (!scanInBackground || com.livechart.app.data.AppState.foreground) return
+        val now = System.currentTimeMillis()
+        if (now - lastNotified < 1500) return
+        lastNotified = now
+        val hi = store.language == "hi"
+        val total = p.coaches.size
+        com.livechart.app.work.Notifier.showOngoing(
+            getApplication(), SCAN_NOTIFICATION,
+            "${Lang.t(hi, "Checking vacant seats")} · $trainNo ${boarding.orEmpty()} → ${destination.orEmpty()}",
+            (if (total > 0) "${p.coachesDone}/$total ${Lang.t(hi, "coaches")} · " else "") + "${p.vacantSoFar} ${Lang.t(hi, "free so far")}",
+            mapOf("open" to "seats", "trainNo" to trainNo),
         )
-        coachCharts = read.coachCharts
-        result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
-        loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
+    }
+
+    /** End of a background scan: a banner in the app, or a notification when the app is closed. */
+    private fun finishedScan() {
+        val app = getApplication<Application>()
+        com.livechart.app.work.Notifier.cancel(app, SCAN_NOTIFICATION)
+        if (!scanInBackground) return
+        scanInBackground = false
+        scanReady = true
+        val r = result ?: return
+        if (!com.livechart.app.data.AppState.foreground) {
+            val hi = store.language == "hi"
+            com.livechart.app.work.Notifier.show(
+                app, SCAN_NOTIFICATION + 1, com.livechart.app.work.Notifier.CHANNEL_ALERTS,
+                "${Lang.t(hi, "Vacant seats ready")} · $trainNo",
+                "${r.fullSeats.size} ${Lang.t(hi, "berths free the whole way")} · ${r.code(r.boardIdx)} → ${r.code(r.destIdx)}",
+                mapOf("open" to "seats", "trainNo" to trainNo),
+            )
+        }
     }
 
     private suspend fun fetch(s: Schedule, bi: Int, di: Int) {
         if (loading) return
+        val id = ++scanId
         loading = true
+        // A first scan shows seats as coaches load. A refresh keeps the full old result on screen until the new one is done.
+        val livePartial = result == null
+        showPartial = result != null
+        scanReady = false
         coachCharts = emptyMap()
         coachErrors = emptyMap()
         error = null
         loadProgress = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
+        var pending: ChartRead? = null
         try {
-            val read = ChartEngine.read(client, trainNo, date, s.stations[bi].code, chartChoice,
-                stretch = Triple(ChartEngine.stationIndex(s), bi, di)) { loadProgress = it; progress = it.message }
+            val read = ChartEngine.read(
+                client, trainNo, date, s.stations[bi].code, chartChoice,
+                stretch = Triple(ChartEngine.stationIndex(s), bi, di),
+                onPartial = onPartial@{ pr ->
+                    if (!livePartial) return@onPartial
+                    // At most two updates a second; the newest rows win.
+                    pending = pr
+                    if (partialJob?.isActive != true) partialJob = viewModelScope.launch {
+                        delay(500)
+                        val x = pending ?: return@launch
+                        pending = null
+                        publish(s, bi, di, x, saveHistory = false, partial = true, scan = id)
+                    }
+                },
+            ) { loadProgress = it; progress = it.message; notifyProgress(it) }
+            partialJob?.cancel()
+            if (id != scanId) return
             if (read.rows.isEmpty() && read.coachCharts.isEmpty() && read.failedClasses.size == read.composition.coaches.map { it.cls }.distinct().size) {
                 throw IrctcException("IRCTC did not return vacancy data after 3 retries. The chart may not be ready yet; tap Retry.")
             }
-            publish(s, bi, di, read, saveHistory = true)
+            publish(s, bi, di, read, saveHistory = true, scan = id)
+            if (id == scanId) finishedScan()
         } catch (e: IrctcException) {
             error = e.message
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -391,8 +504,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             error = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
         } finally {
-            loading = false
-            progress = ""
+            // Only the current scan may change the state; a replaced one just stops.
+            if (id == scanId) {
+                partialJob?.cancel()
+                loading = false
+                progress = ""
+                // Whatever is on screen now is final.
+                result?.takeIf { it.scanning }?.let { result = it.copy(scanning = false) }
+                if (error != null) { com.livechart.app.work.Notifier.cancel(getApplication(), SCAN_NOTIFICATION); scanInBackground = false }
+            }
         }
+    }
+
+    companion object {
+        const val SCAN_NOTIFICATION = 7301
     }
 }

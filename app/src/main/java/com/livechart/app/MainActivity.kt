@@ -46,7 +46,14 @@ class MainActivity : ComponentActivity() {
         }
         handle(intent)
         setContent {
-            val dark = isSystemInDarkTheme()
+            val system = isSystemInDarkTheme()
+            val dark = when (nav.themeMode) { "dark" -> true; "system" -> system; else -> false }
+            // Status bar icons must match the app's theme, not the phone's.
+            androidx.compose.runtime.LaunchedEffect(dark) {
+                val style = if (dark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             // Fixed railway-blue theme (dynamic colours made the blue headers inconsistent).
             val colors = if (dark) {
                 darkColorScheme(
@@ -58,11 +65,11 @@ class MainActivity : ComponentActivity() {
                 )
             } else {
                 lightColorScheme(
-                    primary = Color(0xFF283593), onPrimary = Color.White, primaryContainer = Color(0xFFDDE1FF), onPrimaryContainer = Color(0xFF0B1452),
-                    secondary = Color(0xFF1B873F), onSecondary = Color.White, secondaryContainer = Color(0xFFCDEFD8),
-                    tertiary = Color(0xFFE65100), tertiaryContainer = Color(0xFFFFE0CC),
-                    background = Color(0xFFF4F6FC), surface = Color.White, surfaceVariant = Color(0xFFE9ECF7),
-                    onSurfaceVariant = Color(0xFF555B73), outlineVariant = Color(0xFFD5D9E8),
+                    primary = Color(0xFF2F5BEA), onPrimary = Color.White, primaryContainer = Color(0xFFDDE5FF), onPrimaryContainer = Color(0xFF0B1F6B),
+                    secondary = Color(0xFF1E9E66), onSecondary = Color.White, secondaryContainer = Color(0xFFD6F3E4), onSecondaryContainer = Color(0xFF0B5E3A),
+                    tertiary = Color(0xFFEA6A25), tertiaryContainer = Color(0xFFFFE6D6),
+                    background = Color(0xFFF3F6FB), surface = Color.White, surfaceVariant = Color(0xFFEDF1F8),
+                    onSurface = Color(0xFF172033), onSurfaceVariant = Color(0xFF5B6478), outlineVariant = Color(0xFFDCE2EE),
                 )
             }
             MaterialTheme(colorScheme = colors) {
@@ -83,6 +90,16 @@ class MainActivity : ComponentActivity() {
         nav.reload()
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.livechart.app.data.AppState.foreground = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.livechart.app.data.AppState.foreground = false
+    }
+
     /** Opens the screen a notification points to. */
     private fun handle(intent: Intent?) {
         val open = intent?.getStringExtra("open") ?: return
@@ -96,6 +113,8 @@ class MainActivity : ComponentActivity() {
                 nav.goTab(Tab.Seats)
             }
             "live" -> nav.open(Route.Live(train, intent.getStringExtra("date")))
+            // A background seat scan: show what it found (or its progress).
+            "seats" -> { chart.showPartial = true; chart.seenScan(); nav.goTab(Tab.Seats) }
             "alarms" -> nav.open(Route.Alarms)
             "specials" -> nav.open(Route.Specials)
         }

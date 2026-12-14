@@ -104,34 +104,52 @@ object BerthRows {
 fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
     val c = r.composition
     val latest = if (c.chartTwoDate != null) 2 else 1
-    SectionCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChartPill("${t("Chart 1")} · ${hhmm(c.chartOneDate)}", r.chartType == 1, c.chartOneDate != null) { vm.selectChart(1) }
-                ChartPill("${t("Chart 2")} · " + (c.chartTwoDate?.let { hhmm(it) } ?: t("not yet")), r.chartType == 2, c.chartTwoDate != null) { vm.selectChart(2) }
+    val second = r.chartType == 2
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Which chart the results come from.
+        val col = if (second) Brand.green else Brand.amber
+        Surface(color = soft(col, 0.12f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, col.copy(alpha = 0.3f))) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (second) Icons.Default.CheckCircle else Icons.Default.Info, null, tint = col)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (second) "${t("Chart 2 prepared")} · ${hhmm(c.chartTwoDate)}" else "${t("Chart 1 prepared")} · ${hhmm(c.chartOneDate)}",
+                        fontWeight = FontWeight.Bold, color = col,
+                    )
+                    Text(
+                        when {
+                            second -> t("Verified against the second chart, made about 30 minutes before departure.")
+                            c.chartTwoDate == null -> t("Second chart is not prepared yet (usually about 30 minutes before departure). These results are from the first chart; berths can still change.")
+                            else -> t("You chose the first chart. The second chart is newer; switch to it for the latest berths.")
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                IconButton(onClick = onInfo) { Icon(Icons.Default.Info, t("About charts"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            IconButton(onClick = onInfo) { Icon(Icons.Default.Info, t("About charts")) }
         }
-        val (msg, col) = when {
-            r.chartType == 2 -> t("Verified against the second chart, made about 30 minutes before departure.") to FreeTint
-            c.chartTwoDate == null -> t("Second chart is not prepared yet (usually about 30 minutes before departure). These results are from the first chart; berths can still change.") to PartTint
-            else -> t("You chose the first chart. The second chart is newer; switch to it for the latest berths.") to PartTint
+        // What was read and when, plus switching between the two charts.
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Text(
+                    "ℹ️ " + (if (r.coachCharts.isNotEmpty()) "${r.coachCharts.size} ${t("coach charts read")}" else t("class lists only")) +
+                        " · ${t("checked")} " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(r.fetchedAt)),
+                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ChartPill("${t("Chart 1")} · ${hhmm(c.chartOneDate)}", r.chartType == 1, c.chartOneDate != null) { vm.selectChart(1) }
+            ChartPill("${t("Chart 2")} · " + (c.chartTwoDate?.let { hhmm(it) } ?: t("not yet")), r.chartType == 2, c.chartTwoDate != null) { vm.selectChart(2) }
         }
-        Text(msg, style = MaterialTheme.typography.bodySmall, color = col)
-        Text(
-            "${t("Charted at")} ${c.remote}" + (c.nextRemote?.let { " · ${t("next chart at")} $it" } ?: "") + " · " +
-                (if (r.coachCharts.isNotEmpty()) "${r.coachCharts.size} ${t("coach charts read")}" else t("class lists only")) +
-                " · ${t("checked")} " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(r.fetchedAt)),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val missing = r.failedClasses.map { it } + r.failedCoaches.map { it.substringAfter("|") }
-        if (missing.isNotEmpty()) Surface(color = BookedTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val missing = r.failedClasses + r.failedCoaches.map { it.substringAfter("|") }
+        if (missing.isNotEmpty() && !r.scanning) Surface(color = soft(BookedTint, 0.10f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BookedTint.copy(alpha = 0.3f))) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Warning, null, tint = BookedTint, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("${t("Not loaded after 3 tries")}: ${missing.joinToString()}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = BookedTint, maxLines = 2)
-                TextButton(onClick = { vm.retryFailed() }, enabled = !vm.loading) { Text(t("Retry these")) }
+                Text(t("{0} not loaded ({1})").withArgs("${missing.size}", missing.joinToString(", ")), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = BookedTint, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                TextButton(onClick = { vm.retryFailed() }, enabled = !vm.loading) { Text(t("Retry"), color = BookedTint, fontWeight = FontWeight.Bold) }
             }
         }
     }

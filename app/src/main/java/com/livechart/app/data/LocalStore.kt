@@ -75,6 +75,11 @@ class LocalStore(context: Context) {
         get() = p.getString("language", "en") ?: "en"
         set(v) = p.edit().putString("language", v).apply()
 
+    /** "light" (default, the app's own look), "dark" or "system" (follow the phone). */
+    var theme: String
+        get() = p.getString("theme", "light") ?: "light"
+        set(v) = p.edit().putString("theme", v).apply()
+
     var notifications: Boolean
         get() = p.getBoolean("notifications", true)
         set(v) = p.edit().putBoolean("notifications", v).apply()
