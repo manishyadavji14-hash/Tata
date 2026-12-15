@@ -129,35 +129,89 @@ private fun stopIcon(ctx: Context, passed: Boolean, dest: Boolean, label: String
 }
 private val iconCache = HashMap<String, BitmapDrawable>()
 
-/** Round badge with the train number, used as the map marker. Cached per look. */
-private fun trainIcon(ctx: Context, no: String, color: Int, selected: Boolean, fav: Boolean, compact: Boolean): BitmapDrawable {
-    val key = "$no|$color|$selected|$fav|$compact"
+/**
+ * Marker: a pill coloured by train type (Vande Bharat white, Superfast red, Express blue, Passenger green) with a small
+ * train, the number and the type under it, and a dot for the delay. `body` overrides the colour (same-route view).
+ * Cached per look.
+ */
+private fun trainIcon(ctx: Context, no: String, kind: TrainKind, dot: Int, body: Int?, selected: Boolean, fav: Boolean, compact: Boolean): BitmapDrawable {
+    val key = "$no|$kind|$dot|$body|$selected|$fav|$compact"
     iconCache[key]?.let { return it }
     if (iconCache.size > 800) iconCache.clear()
-    val dens = ctx.resources.displayMetrics.density
-    val w = ((if (compact) 58 else 80) * dens).toInt(); val h = ((if (compact) 26 else 34) * dens).toInt()
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val cv = ACanvas(bmp)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    val r = h / 2f
-    p.color = 0x55000000
-    cv.drawRoundRect(RectF(2 * dens, 3 * dens, w.toFloat(), h.toFloat()), r, r, p)
-    p.color = if (fav) FAV_GOLD else color
-    cv.drawRoundRect(RectF(0f, 0f, w - 2 * dens, h - 3 * dens), r, r, p)
-    if (fav) { p.color = color; cv.drawCircle(r - 1 * dens, (h - 3 * dens) / 2, r * 0.55f, p) }
-    if (selected) {
-        p.style = Paint.Style.STROKE; p.strokeWidth = 3 * dens; p.color = android.graphics.Color.WHITE
-        cv.drawRoundRect(RectF(1.5f * dens, 1.5f * dens, w - 3.5f * dens, h - 4.5f * dens), r, r, p); p.style = Paint.Style.FILL
+    val d = ctx.resources.displayMetrics.density
+    val light = body == null && kind == TrainKind.VandeBharat
+    val bg = body ?: when (kind) {
+        TrainKind.VandeBharat -> 0xFFFFFFFF.toInt()
+        TrainKind.Superfast -> 0xFFD93A3A.toInt()
+        TrainKind.Express -> 0xFF1F3C88.toInt()
+        TrainKind.Passenger -> 0xFF1E8E4E.toInt()
     }
-    p.color = if (fav) 0xFF3E2723.toInt() else android.graphics.Color.WHITE
-    p.textSize = (if (compact) 11 else 13) * dens; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-    cv.drawText((if (fav) "★ " else "") + no, (w - 2 * dens) / 2 + (if (fav) 4 * dens else 0f), (h - 3 * dens) / 2 + 4.5f * dens, p)
+    val fg = if (light) 0xFF1E4FD8.toInt() else android.graphics.Color.WHITE
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.typeface = Typeface.DEFAULT_BOLD
+    p.textSize = (if (compact) 11f else 12.5f) * d
+    val numW = p.measureText(no)
+    val emoji = if (compact) 0f else 15f * d
+    val pad = 5 * d // room for the delay dot and the shadow
+    val bodyH = (if (compact) 22f else 34f) * d
+    val bodyW = (if (compact) 7 * d else 7 * d + emoji + 4 * d) + numW + 9 * d
+    val bmp = Bitmap.createBitmap((bodyW + pad * 2).toInt(), (bodyH + pad * 2).toInt(), Bitmap.Config.ARGB_8888)
+    val cv = ACanvas(bmp)
+    val r = bodyH / 2
+    val rect = RectF(pad, pad, pad + bodyW, pad + bodyH)
+    p.color = 0x44000000
+    cv.drawRoundRect(RectF(rect.left + 1 * d, rect.top + 2.5f * d, rect.right + 1 * d, rect.bottom + 2.5f * d), r, r, p)
+    p.color = bg
+    cv.drawRoundRect(rect, r, r, p)
+    p.style = Paint.Style.STROKE
+    if (light) { p.strokeWidth = 1.5f * d; p.color = 0xFF1E4FD8.toInt(); cv.drawRoundRect(rect, r, r, p) }
+    if (fav) { p.strokeWidth = 2.5f * d; p.color = FAV_GOLD; cv.drawRoundRect(rect, r, r, p) }
+    if (selected) {
+        p.strokeWidth = 3f * d; p.color = if (light) 0xFF10172A.toInt() else android.graphics.Color.WHITE
+        cv.drawRoundRect(RectF(rect.left + 1.5f * d, rect.top + 1.5f * d, rect.right - 1.5f * d, rect.bottom - 1.5f * d), r, r, p)
+    }
+    p.style = Paint.Style.FILL
+    p.textAlign = Paint.Align.LEFT
+    var x = rect.left + 7 * d
+    if (!compact) {
+        // Colour emoji ignore the paint colour but not its alpha.
+        p.color = android.graphics.Color.BLACK
+        p.textSize = emoji
+        cv.drawText(kind.emoji, x, rect.centerY() + emoji * 0.36f, p)
+        x += emoji + 4 * d
+    }
+    p.color = fg
+    p.typeface = Typeface.DEFAULT_BOLD
+    p.textSize = (if (compact) 11f else 12.5f) * d
+    if (compact) cv.drawText(no, x, rect.centerY() + 4 * d, p)
+    else {
+        cv.drawText(no, x, rect.top + bodyH * 0.48f, p)
+        p.textSize = 8.5f * d
+        p.alpha = 225
+        cv.drawText(kind.short, x, rect.top + bodyH * 0.84f, p)
+        p.alpha = 255
+    }
+    // Delay dot on the top-right corner: green on time, amber up to 30 min late, red more.
+    val cx = rect.right - 4 * d
+    val cy = rect.top + 2 * d
+    p.color = android.graphics.Color.WHITE
+    cv.drawCircle(cx, cy, 5.5f * d, p)
+    p.color = dot
+    cv.drawCircle(cx, cy, 4f * d, p)
     return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Dark top bar and overlays over the light map, as on a navigation app. */
 @Composable
 fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
+    MaterialTheme(colorScheme = LivechartDark, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        MapScreenBody(nav, chart, route)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
     val ctx = LocalContext.current
     remember { initOsm(ctx); StationDb.init(ctx) }
     val vm: MapViewModel = viewModel()
@@ -276,14 +330,14 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
             // Markers are kept and moved, not rebuilt, so a refresh does not stutter.
             val m = trainMarkers.getOrPut(tr.trainNo) { Marker(mv).apply { setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); infoWindow = null } }
             m.position = GeoPoint(tr.lat, tr.lon)
-            // On the same-route view, colour shows the direction: blue onward, orange backward.
+            // On the same-route view, the colour shows the direction instead of the type: blue onward, orange backward.
             val sr = vm.sameRoute
-            val color = when {
-                sr == null -> delayColor(tr.delayMin)
+            val routeColor = when {
+                sr == null -> null
                 tr.trainNo in sr.backward -> 0xFFFF6D00.toInt()
                 else -> 0xFF2962FF.toInt()
             }
-            m.icon = trainIcon(ctx, tr.trainNo, color, tr.trainNo == selected, tr.trainNo in nav.favourites, compact)
+            m.icon = trainIcon(ctx, tr.trainNo, tr.kind, delayColor(tr.delayMin), routeColor, tr.trainNo == selected, tr.trainNo in nav.favourites, compact)
             m.setOnMarkerClickListener { _, _ -> selected = tr.trainNo; true }
             mv.overlays.add(m)
         }
@@ -297,11 +351,14 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
 
     Scaffold(topBar = {
         TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Brand.mapNavy, titleContentColor = Color.White, navigationIconContentColor = Color.White, actionIconContentColor = Color.White,
+            ),
             navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
             title = {
                 Column {
                     Text(t("Live train map"), fontWeight = FontWeight.Bold)
-                    Text("${vm.trains.size} ${t("trains on map")}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("${vm.trains.size} ${t("trains on map")}", style = MaterialTheme.typography.labelMedium, color = Color(0xFF8FB4FF))
                 }
             },
             actions = {
@@ -315,7 +372,7 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
 
             // Top-left controls
             Column(Modifier.align(Alignment.TopStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
+                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = Brand.mapNavy.copy(alpha = 0.94f)) {
                     Row(Modifier.padding(4.dp)) {
                         MapToggle(t("All trains"), Icons.Default.Train, vm.filter == "all") { vm.applyFilter("all") }
                         MapToggle(t("Favourites"), Icons.Default.Star, vm.filter == "fav") { vm.applyFilter("fav") }
@@ -323,7 +380,7 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
                     }
                 }
                 vm.sameRoute?.let { sr -> SameRouteCard(sr, vm.routeDir, onDir = { vm.setRouteDirection(it) }, onClose = { vm.clearSameRoute() }) }
-                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
+                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = Brand.mapNavy.copy(alpha = 0.94f)) {
                     Row(Modifier.padding(4.dp)) {
                         MapToggle(t("Normal"), Icons.Default.Map, !satellite) { satellite = false }
                         MapToggle(t("Satellite"), Icons.Default.Satellite, satellite) { satellite = true }
@@ -333,8 +390,8 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
             }
             // Right controls
             Column(Modifier.align(Alignment.CenterEnd).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmallFloatingActionButton(onClick = { mapView.controller.zoomIn() }) { Icon(Icons.Default.Add, t("Zoom in")) }
-                SmallFloatingActionButton(onClick = { mapView.controller.zoomOut() }) { Icon(Icons.Default.Remove, t("Zoom out")) }
+                SmallFloatingActionButton(onClick = { mapView.controller.zoomIn() }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Add, t("Zoom in")) }
+                SmallFloatingActionButton(onClick = { mapView.controller.zoomOut() }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Remove, t("Zoom out")) }
                 SmallFloatingActionButton(onClick = {
                     locate.request { ok ->
                         if (ok) {
@@ -344,11 +401,11 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
                             mapView.invalidate()
                         }
                     }
-                }) { Icon(Icons.Default.MyLocation, t("My location")) }
+                }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.MyLocation, t("My location")) }
                 SmallFloatingActionButton(onClick = {
                     val favs = vm.trains.filter { it.trainNo in nav.favourites }.ifEmpty { vm.trains }
                     if (favs.isNotEmpty()) runCatching { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(favs.map { GeoPoint(it.lat, it.lon) }).increaseByScale(1.4f), true, 60) }
-                }) { Icon(Icons.Default.ZoomOutMap, t("Show all trains")) }
+                }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.ZoomOutMap, t("Show all trains")) }
             }
 
             // Bottom: progress, selected train, legend
@@ -383,23 +440,28 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
                     onCenter = { mapView.controller.animateTo(GeoPoint(sel.lat, sel.lon), 12.0, 600L) },
                     onClose = { selected = null },
                 )
-                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)) {
-                    Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (vm.sameRoute != null) {
-                                LegendSwatch(Color(0xFF2962FF), t("Onward"))
-                                LegendSwatch(Color(0xFFFF6D00), t("Backward"))
-                            } else {
-                                LegendSwatch(Color(0xFF2E9E5B), t("On time"))
-                                LegendSwatch(Color(0xFFE0A100), "≤30 ${t("min late")}")
-                                LegendSwatch(Color(0xFFD32F2F), ">30 ${t("min late")}")
-                            }
-                            LegendSwatch(Color(FAV_GOLD), "★ " + t("Favourite"))
+                Surface(shape = RoundedCornerShape(14.dp), color = Brand.mapNavy.copy(alpha = 0.94f)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (vm.sameRoute != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("Direction:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                            LegendSwatch(Color(0xFF2962FF), t("Onward"))
+                            LegendSwatch(Color(0xFFFF6D00), t("Backward"))
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(t("Train types:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                            TrainKind.entries.forEach { k -> Text("${k.emoji} ${t(k.label)} (${k.short})", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DAEA)) }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(t("Status:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                            LegendDot(Color(0xFF2E9E5B), t("On time"))
+                            LegendDot(Color(0xFFE0A100), "≤30 ${t("min late")}")
+                            LegendDot(Color(0xFFD32F2F), ">30 ${t("min late")}")
+                            LegendDot(Color(FAV_GOLD), t("Favourite") + " (" + t("gold ring") + ")")
                         }
                         Text(
                             t("Positions are estimated from NTES reports and move every 20 s; data refreshes every 2 min.") + " " +
                                 (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) ", OpenRailwayMap" else "",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB0C6),
                         )
                     }
                 }
@@ -414,6 +476,17 @@ fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
     }, onDismiss = { pickStation = false })
 }
 
+private val MapFab = Color(0xFF2B3A8C)
+
+@Composable
+private fun LegendDot(c: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).background(c, CircleShape))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DAEA))
+    }
+}
+
 @Composable
 private fun LegendSwatch(c: Color, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -425,7 +498,7 @@ private fun LegendSwatch(c: Color, label: String) {
 
 @Composable
 private fun MapToggle(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(10.dp), color = if (on) Indigo else Color.Transparent) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(10.dp), color = if (on) Color(0xFF3346B8) else Color.Transparent) {
         Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(16.dp), tint = if (on) Color.White else MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.width(4.dp))

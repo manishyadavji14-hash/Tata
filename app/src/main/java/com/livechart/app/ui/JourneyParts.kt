@@ -13,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -200,7 +202,8 @@ fun PillTabs(selected: Int, items: List<Triple<String, androidx.compose.ui.graph
 
 // ------------------------------------------------------------------ All seats (v2)
 
-enum class SeatView { Vacant, All, Booked, Unknown }
+/** Which berths the All Seats list shows. Whole and Partial are the two halves of Vacant. */
+enum class SeatView { Vacant, All, Booked, Unknown, Whole, Partial }
 
 @OptIn(ExperimentalLayoutApi::class)
 fun LazyListScope.allSeatsV2(
@@ -227,39 +230,38 @@ fun LazyListScope.allSeatsV2(
         SectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(t("Coaches"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (selected != null) FilledTonalButton(onClick = { select(null) }) { Text(t("All coaches")) }
+                if (selected != null) TextButton(onClick = { select(null) }) { Text(t("All coaches"), fontWeight = FontWeight.Bold) }
             }
             TrainRake(rake, selected, badge = { c -> rows.count { it.coach == c.label && it.cls == c.cls && (it.state == BerthState.FullFree) } }, onSelect = select)
-            Surface(color = PartTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp)) {
-                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Warning, null, tint = PartTint, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(t("This is not the real coach position. Check the coach position at the station."), style = MaterialTheme.typography.labelSmall, color = PartTint)
-                }
-            }
+            NoteBox(t("This is not the real coach position. Check the coach position at the station."), Color(0xFFE0A100), "⚠️")
         }
     }
     item {
         SectionCard {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatChip("${scope.size}", t("Total"), Indigo, view == SeatView.All) { setView(SeatView.All) }
-                StatChip("${counts[BerthState.FullFree]}", t("Vacant"), FreeTint, view == SeatView.Vacant) { setView(SeatView.Vacant) }
-                StatChip("${counts[BerthState.PartFree]}", t("Partial"), PartTint, view == SeatView.Vacant) { setView(SeatView.Vacant) }
-                StatChip("${counts[BerthState.Booked]}", t("Booked"), BookedTint, view == SeatView.Booked) { setView(SeatView.Booked) }
-                StatChip("${counts[BerthState.Unknown]}", t("Unknown"), UnknownTint, view == SeatView.Unknown) { setView(SeatView.Unknown) }
+            // Counts that also filter the list below.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatChip("${scope.size}", t("Total"), Brand.blue, view == SeatView.All, Modifier.weight(1f)) { setView(SeatView.All) }
+                StatChip("${counts[BerthState.FullFree]}", t("Vacant"), Color(0xFF1FA45F), view == SeatView.Whole, Modifier.weight(1f)) { setView(SeatView.Whole) }
+                StatChip("${counts[BerthState.PartFree]}", t("Partial"), Color(0xFFF2A516), view == SeatView.Partial, Modifier.weight(1f)) { setView(SeatView.Partial) }
+                StatChip("${counts[BerthState.Booked]}", t("Booked"), Color(0xFFE5484D), view == SeatView.Booked, Modifier.weight(1f)) { setView(SeatView.Booked) }
+                StatChip("${counts[BerthState.Unknown]}", t("Unknown"), Color(0xFF8E95A3), view == SeatView.Unknown, Modifier.weight(1f)) { setView(SeatView.Unknown) }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = cls == null, onClick = { setCls(null) }, label = { Text(t("All classes")) })
-                classes.forEach { c -> FilterChip(selected = cls == c, onClick = { setCls(c) }, label = { Text(c) }) }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoicePill(t("All classes"), cls == null, { setCls(null) })
+                classes.forEach { c -> ChoicePill(c, cls == c, { setCls(c) }) }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(t("Vacant only"), fontWeight = FontWeight.SemiBold)
+                    Text(t("Vacant only"), fontWeight = FontWeight.Bold)
                     Text("${t("Free for all or part of")} ${r.code(r.boardIdx)} → ${r.code(r.destIdx)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = view == SeatView.Vacant, onCheckedChange = { setView(if (it) SeatView.Vacant else SeatView.All) })
+                val vacantView = view == SeatView.Vacant || view == SeatView.Whole || view == SeatView.Partial
+                Switch(
+                    checked = vacantView, onCheckedChange = { setView(if (it) SeatView.Vacant else SeatView.All) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Brand.blue, checkedThumbColor = Color.White, checkedBorderColor = Brand.blue),
+                )
             }
             if (coach != null) {
                 Spacer(Modifier.height(6.dp))
@@ -274,6 +276,8 @@ fun LazyListScope.allSeatsV2(
     val shown = scope.filter {
         when (view) {
             SeatView.Vacant -> it.state == BerthState.FullFree || it.state == BerthState.PartFree
+            SeatView.Whole -> it.state == BerthState.FullFree
+            SeatView.Partial -> it.state == BerthState.PartFree
             SeatView.All -> true
             SeatView.Booked -> it.state == BerthState.Booked
             SeatView.Unknown -> it.state == BerthState.Unknown
@@ -299,8 +303,21 @@ fun LazyListScope.allSeatsV2(
         }
         return
     }
-    item { Text(if (view == SeatView.Vacant) t("VACANT SEATS") else t("ALL SEATS"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    if (shown.isEmpty()) item { SectionCard { Text(if (view == SeatView.Vacant) t("No vacant berth on your stretch in this selection.") else t("No berths match this filter.")) } }
+    val vacantList = view == SeatView.Vacant || view == SeatView.Whole || view == SeatView.Partial
+    item {
+        Text(
+            when (view) {
+                SeatView.Vacant -> t("VACANT SEATS")
+                SeatView.Whole -> t("FREE THE WHOLE WAY")
+                SeatView.Partial -> t("FREE PART OF THE WAY")
+                SeatView.Booked -> t("BOOKED BERTHS")
+                SeatView.Unknown -> t("BERTHS WITHOUT DATA")
+                SeatView.All -> t("ALL SEATS")
+            },
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (shown.isEmpty()) item { SectionCard { Text(if (vacantList) t("No vacant berth on your stretch in this selection.") else t("No berths match this filter.")) } }
     items(shown.take(300), key = { "b-${it.cls}-${it.coach}-${it.no}" }) { row -> BerthCoverageCard(r, row) { onBerth(row) } }
     if (shown.size > 300) item { Text("+${shown.size - 300} ${t("more. Use the filters to narrow down.")}", style = MaterialTheme.typography.labelSmall) }
 }
@@ -313,13 +330,19 @@ private fun DarkLegend(c: Color, label: String) {
     }
 }
 
+/** Solid coloured count tile ("15 Vacant"); the chosen one has a white ring and a tick. */
 @Composable
-fun StatChip(value: String, label: String, color: Color, selected: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = color.copy(alpha = if (selected) 0.22f else 0.10f),
-        border = BorderStroke(if (selected) 2.dp else 0.dp, if (selected) color else Color.Transparent)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(value, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-            Text(label, color = color, style = MaterialTheme.typography.labelMedium)
+fun StatChip(value: String, label: String, color: Color, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(12.dp), color = color, shadowElevation = if (selected) 4.dp else 0.dp, modifier = modifier) {
+        Box {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
+                Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1)
+                Text(label, color = Color.White.copy(alpha = 0.95f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (selected) {
+                Box(Modifier.matchParentSize().border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(12.dp)))
+                Icon(Icons.Default.CheckCircle, null, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(13.dp))
+            }
         }
     }
 }
@@ -329,22 +352,20 @@ fun StatChip(value: String, label: String, color: Color, selected: Boolean, onCl
 fun BerthCoverageCard(r: ChartResult, row: BerthRow, onClick: () -> Unit) {
     SectionCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).background(stateColor(row.state).copy(alpha = 0.16f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                Text(berthLetter(row.code), color = stateColor(row.state), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            }
+            BerthAvatar(row.code, stateColor(row.state), 48.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${t("Berth")} ${row.no}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    if (row.cabin != null) { Spacer(Modifier.width(6.dp)); Pill("${t("Cabin")} ${row.cabin}", Indigo) }
+                    if (row.cabin != null) { Spacer(Modifier.width(6.dp)); OutlinePill("${t("Cabin")} ${row.cabin}", Brand.lavender) }
                 }
-                Text("${t("Coach")} ${row.coach} · ${className(row.cls)} · ${t(berthName(row.code))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${t("Coach")} ${row.coach} · ${t(className(row.cls))} · ${t(berthName(row.code))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Pill(stateLabel(row.state), stateColor(row.state))
+            OutlinePill(stateLabel(row.state), stateColor(row.state))
         }
         if (row.coverage.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp)) {
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
                     Text(t("ROUTE COVERAGE"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
@@ -354,8 +375,8 @@ fun BerthCoverageCard(r: ChartResult, row: BerthRow, onClick: () -> Unit) {
                         Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.padding(start = 4.dp).width(3.dp).fillMaxHeight().background(col, RoundedCornerShape(2.dp)))
                             Spacer(Modifier.width(14.dp))
-                            Pill(when (seg.free) { true -> "✓ " + t("Vacant"); false -> t("Booked"); null -> t("No data") }, col)
-                            if (seg.quota.isNotEmpty()) { Spacer(Modifier.width(6.dp)); Pill(seg.quota, MaterialTheme.colorScheme.onSurfaceVariant) }
+                            OutlinePill(when (seg.free) { true -> "✓ " + t("Vacant"); false -> t("Booked"); null -> t("No data") }, col)
+                            if (seg.quota.isNotEmpty()) { Spacer(Modifier.width(6.dp)); OutlinePill(seg.quota, MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                         StationLine(r, seg.to)
                     }
@@ -376,8 +397,8 @@ private fun StationLine(r: ChartResult, idx: Int) {
         Spacer(Modifier.width(10.dp))
         Text(st.name.toTitleCase(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(6.dp))
-        Box(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-            Text(st.code, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Text(st.code, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
         }
     }
 }

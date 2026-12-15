@@ -48,6 +48,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
+/** What sits at the top of the current screen, so the status bar area can match it. */
+enum class TopStyle { Gradient, Dark, Surface, Background }
+
+fun topStyle(nav: MainViewModel, chart: AppViewModel): TopStyle = when (nav.stack.lastOrNull()) {
+    is Route.Map -> TopStyle.Dark
+    is Route.Between, is Route.Board, is Route.SeatsAll -> TopStyle.Gradient
+    null -> when (nav.tab) {
+        Tab.Home -> TopStyle.Gradient
+        // Journey options has a gradient header; the search form and the loading screen do not.
+        Tab.Seats -> if (chart.result != null && !(chart.loading && !chart.showPartial)) TopStyle.Gradient else TopStyle.Background
+        else -> TopStyle.Background
+    }
+    else -> TopStyle.Surface
+}
+
 @Composable
 fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
     SideEffect { chart.onJourneysChanged = { nav.reload() } }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,7 +61,10 @@ object Brand {
     val teal = Color(0xFF0E9F9A)
     val navy = Color(0xFF1B2A4E)
 
-    val header = Brush.linearGradient(listOf(headerStart, headerMid, headerEnd))
+    /** Left to right, so the strip behind the status bar continues the header exactly. */
+    val header = Brush.horizontalGradient(listOf(headerStart, headerMid, headerEnd))
+    /** Map top bar and overlays. */
+    val mapNavy = Color(0xFF10172A)
     val cta = Brush.horizontalGradient(listOf(ctaStart, ctaEnd))
 }
 
@@ -180,23 +185,26 @@ fun SegmentedControl(items: List<Pair<String, ImageVector>>, selected: Int, onSe
     }
 }
 
-/** Tabs that each have their own colour: solid when chosen, tinted otherwise (Overview / Paths / All Seats). */
+/**
+ * Tabs that each have their own colours (Overview / Paths / All Seats): solid `color` when chosen,
+ * a soft `idle` tint otherwise. Counts sit in a small badge.
+ */
 @Composable
 fun ColorTabs(items: List<ColorTab>, selected: Int, onSelect: (Int) -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             items.forEachIndexed { i, tab ->
                 val on = i == selected
-                Surface(onClick = { onSelect(i) }, shape = RoundedCornerShape(14.dp), color = if (on) tab.color else soft(tab.color, 0.12f), modifier = Modifier.weight(1f)) {
+                Surface(onClick = { onSelect(i) }, shape = RoundedCornerShape(14.dp), color = if (on) tab.color else soft(tab.idle, 0.13f), shadowElevation = if (on) 2.dp else 0.dp, modifier = Modifier.weight(1f)) {
                     Row(Modifier.padding(vertical = 10.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        val c = if (on) Color.White else tab.color
+                        val c = if (on) Color.White else tab.idle
                         Icon(tab.icon, null, Modifier.size(16.dp), tint = c)
                         Spacer(Modifier.width(4.dp))
                         Text(tab.label, color = c, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (tab.badge != null) {
                             Spacer(Modifier.width(4.dp))
-                            Box(Modifier.background(if (on) Color.White.copy(alpha = 0.28f) else tab.color, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-                                Text("${tab.badge}", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                            Box(Modifier.background(if (on) Color.White else Brand.green, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                                Text("${tab.badge}", style = MaterialTheme.typography.labelSmall, color = if (on) tab.color else Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -206,7 +214,66 @@ fun ColorTabs(items: List<ColorTab>, selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-data class ColorTab(val label: String, val icon: ImageVector, val color: Color, val badge: Int? = null)
+data class ColorTab(val label: String, val icon: ImageVector, val color: Color, val badge: Int? = null, val idle: Color = color)
+
+/** Filter chip of the new design: solid green with a tick when chosen, white with a thin outline otherwise. */
+@Composable
+fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit, color: Color = Brand.green) {
+    Surface(
+        onClick = onClick, shape = RoundedCornerShape(10.dp), color = if (selected) color else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) color else MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected) {
+                Icon(Icons.Default.Check, null, Modifier.size(15.dp), tint = Color.White)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(label, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+/** Soft pill with a thin border of the same colour ("Best", "✓ Verified against chart 2", "Cabin 66"). */
+@Composable
+fun OutlinePill(text: String, color: Color, modifier: Modifier = Modifier) {
+    Surface(color = soft(color, 0.10f), shape = RoundedCornerShape(50), border = BorderStroke(1.dp, color.copy(alpha = 0.30f)), modifier = modifier) {
+        Text(text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+    }
+}
+
+/** Light button with a dashed border, used for "+ Add PNR to track status". */
+@Composable
+fun DashedAction(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Brand.blue) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier.fillMaxWidth().clip(shape).background(soft(color, 0.06f))
+            .drawBehind {
+                drawRoundRect(
+                    color.copy(alpha = 0.55f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+                )
+            }
+            .clickable(onClick = onClick).padding(vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = color)
+            Spacer(Modifier.width(6.dp))
+            Text(text, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** The app's dark palette, also used for the map's dark top bar and overlays. */
+val LivechartDark = androidx.compose.material3.darkColorScheme(
+    primary = Color(0xFF9FA8FF), onPrimary = Color(0xFF101447), primaryContainer = Color(0xFF2B3275), onPrimaryContainer = Color(0xFFE0E3FF),
+    secondary = Color(0xFF5CD68D), onSecondary = Color(0xFF00391C), secondaryContainer = Color(0xFF1B5E36),
+    tertiary = Color(0xFFFFB26B), tertiaryContainer = Color(0xFF6B3A00),
+    background = Color(0xFF0E1120), surface = Color(0xFF151A2E), surfaceVariant = Color(0xFF232945),
+    onSurfaceVariant = Color(0xFFC3C7DB), outlineVariant = Color(0xFF353B5A),
+)
 
 /** Service tile with a colourful picture (emoji), a pastel background and a thin border. */
 @Composable

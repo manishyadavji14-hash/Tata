@@ -206,6 +206,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         journeys = store.journeys()
     }
 
+    /** "Clear all" in Trips → Seat searches (their chart alerts go with them). */
+    fun clearJourneys() {
+        store.saveJourneys(emptyList())
+        journeys = emptyList()
+    }
+
     fun saveTrip(t: SavedTrip) {
         store.saveTrip(t)
         trips = store.trips()

@@ -50,6 +50,22 @@ import com.livechart.app.data.SavedTrip
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Train
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 
 /** Best-effort parse of the PNR journey date (formats vary). */
 fun parsePnrDate(s: String): LocalDate? {
@@ -182,58 +198,108 @@ private fun PnrResultCard(r: PnrStatus, nav: MainViewModel, chart: AppViewModel,
 
 @Composable
 fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(t("Trips"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(t("Saved PNRs"), style = MaterialTheme.typography.titleMedium)
-        if (nav.trips.isEmpty()) Text(t("PNRs you check are saved here."), style = MaterialTheme.typography.bodySmall)
-        nav.trips.forEach { tr ->
-            Card(onClick = { nav.pendingPnr = tr.pnr; nav.goTab(Tab.Pnr) }) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+    var confirmClear by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🧳", fontSize = 30.sp)
+            Spacer(Modifier.width(8.dp))
+            Text(t("Trips"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+            Text(" ✨", fontSize = 16.sp)
+        }
+        // Saved PNRs
+        SectionCard {
+            CardTitle("🎫", t("Saved PNRs"), if (nav.trips.isEmpty()) t("PNRs you check are saved here.") else null)
+            nav.trips.forEach { tr ->
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { nav.pendingPnr = tr.pnr; nav.goTab(Tab.Pnr) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("PNR ${tr.pnr}", fontWeight = FontWeight.Bold)
-                        Text("${tr.trainNo} ${tr.trainName}", style = MaterialTheme.typography.bodyMedium)
-                        Text("${tr.date} · ${tr.from} → ${tr.to} · ${tr.cls}", style = MaterialTheme.typography.bodySmall)
-                        if (tr.lastStatus.isNotEmpty()) Text("${t("Last status")}: ${tr.lastStatus}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text("${tr.trainNo} · ${tr.trainName.toTitleCase()}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${tr.date} · ${tr.from} → ${tr.to} · ${tr.cls}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (tr.lastStatus.isNotEmpty()) Text("${t("Last status")}: ${tr.lastStatus}", style = MaterialTheme.typography.bodySmall, color = Brand.blue, fontWeight = FontWeight.SemiBold)
                     }
-                    IconButton(onClick = { nav.removeTrip(tr.pnr) }) { Icon(Icons.Default.Delete, t("Remove")) }
+                    IconButton(onClick = { nav.removeTrip(tr.pnr) }) { Icon(Icons.Outlined.Delete, t("Remove"), tint = Brand.red) }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            DashedAction(t("Add PNR to track status"), Icons.Default.Add, { nav.goTab(Tab.Pnr) })
         }
-        Text(t("My routes"), style = MaterialTheme.typography.titleMedium)
-        if (nav.routes.isEmpty()) Text(t("Tap \"Save as my route\" on a journey path to keep it here."), style = MaterialTheme.typography.bodySmall)
-        nav.routes.forEach { rt ->
-            Card(onClick = {
-                chart.prefill(rt.trainNo, rt.from, rt.to, runCatching { LocalDate.parse(rt.date) }.getOrNull(), null, autoSearch = true)
-                nav.goTab(Tab.Seats)
-            }) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        // My routes
+        SectionCard {
+            CardTitle("📍", t("My routes"), if (nav.routes.isEmpty()) t("Tap \"Save as my route\" on a journey path to keep it here.") else null)
+            nav.routes.forEach { rt ->
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                    chart.prefill(rt.trainNo, rt.from, rt.to, runCatching { LocalDate.parse(rt.date) }.getOrNull(), null, autoSearch = true)
+                    nav.goTab(Tab.Seats)
+                }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("${rt.trainNo} ${rt.trainName}", fontWeight = FontWeight.Bold)
-                        Text("${rt.date} · ${rt.from} → ${rt.to}", style = MaterialTheme.typography.bodySmall)
-                        Text(rt.legs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Text("${rt.trainNo} · ${rt.trainName.uppercase()}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${prettyDate(rt.date)} · ${rt.from} → ${rt.to}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(rt.legs, style = MaterialTheme.typography.bodySmall, color = Brand.blue, fontWeight = FontWeight.SemiBold)
                     }
-                    IconButton(onClick = { nav.removeRoute(rt.savedAt) }) { Icon(Icons.Default.Delete, t("Remove")) }
+                    IconButton(onClick = { nav.removeRoute(rt.savedAt) }) { Icon(Icons.Outlined.Delete, t("Remove"), tint = Brand.red) }
                 }
             }
         }
-        Text(t("Seat searches"), style = MaterialTheme.typography.titleMedium)
-        if (nav.journeys.isEmpty()) Text(t("Journeys you search for vacant seats appear here."), style = MaterialTheme.typography.bodySmall)
+        // Seat searches
+        SectionTitle(t("Seat searches"), if (nav.journeys.isNotEmpty()) t("Clear all") else null) { confirmClear = true }
+        if (nav.journeys.isEmpty()) Text(t("Journeys you search for vacant seats appear here."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         nav.journeys.forEach { j ->
-            Card(onClick = {
+            SectionCard(onClick = {
                 chart.prefill(j.trainNo, j.from, j.to, runCatching { LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
                 nav.goTab(Tab.Seats)
             }) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("${j.trainNo} ${j.trainName}", fontWeight = FontWeight.Bold)
-                        Text("${j.date} · ${j.from} → ${j.to} · ${t("dep")} ${j.departure}", style = MaterialTheme.typography.bodySmall)
+                        // The train itself opens its live status; the rest of the card searches the seats again.
+                        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { nav.open(Route.Live(j.trainNo, null, j.from, j.to, j.date)) }, verticalAlignment = Alignment.CenterVertically) {
+                            Text("🚆", fontSize = 15.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("${j.trainNo} · ${j.trainName.ifBlank { t("Train") }.uppercase()}", fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Train, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(4.dp))
+                            Text("${j.from} → ${j.to} · ${prettyDate(j.date)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (j.departure.isNotBlank()) {
+                                Text("  ·  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Outlined.Schedule, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(3.dp))
+                                Text("${t("dep")} ${j.departure}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                     IconButton(onClick = { nav.toggleAlert(j) }) {
-                        Icon(if (j.alert) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone, t("Chart alert"))
+                        Icon(if (j.alert) Icons.Default.NotificationsActive else Icons.Outlined.Notifications, t("Chart alert"), tint = Color(0xFFE0A100))
                     }
-                    IconButton(onClick = { nav.removeJourney(j) }) { Icon(Icons.Default.Delete, t("Remove")) }
+                    IconButton(onClick = { nav.removeJourney(j) }) { Icon(Icons.Outlined.Delete, t("Remove"), tint = Brand.red) }
                 }
             }
         }
     }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(t("Clear all seat searches?")) },
+        text = { Text(t("They are removed from this phone, and their chart alerts stop.")) },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(t("Cancel")) } },
+        confirmButton = { TextButton(onClick = { confirmClear = false; nav.clearJourneys() }) { Text(t("Clear all"), color = Brand.red, fontWeight = FontWeight.Bold) } },
+    )
+}
+
+/** "2026-12-15" -> "Tue, 15 Dec". */
+private fun prettyDate(iso: String): String =
+    runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) }.getOrDefault(iso)
+
+@Composable
+private fun CardTitle(emoji: String, title: String, sub: String?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(emoji, fontSize = 22.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    }
+    if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
 }

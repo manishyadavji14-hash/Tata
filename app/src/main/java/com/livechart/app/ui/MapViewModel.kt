@@ -23,6 +23,37 @@ import java.util.concurrent.ConcurrentHashMap
 /** A halt of the train, for drawing stops on the map. */
 data class MapStop(val code: String, val name: String, val lat: Double, val lon: Double, val wtt: Int, val eta: String?, val passed: Boolean, val isDest: Boolean, val platform: String)
 
+/** Kind of train, for the marker colour and the label under its number. */
+enum class TrainKind(val short: String, val label: String, val emoji: String) {
+    VandeBharat("VB", "Vande Bharat", "🚄"),
+    Superfast("SF", "Superfast", "🚅"),
+    Express("EXP", "Express", "🚆"),
+    Passenger("PASS", "Passenger", "🚃");
+
+    companion object {
+        private val sfNames = listOf(" SF", "SUPERFAST", "RAJDHANI", "SHATABDI", "DURONTO", "TEJAS", "HUMSAFAR", "GARIB RATH", "GATIMAAN", "AMRIT BHARAT", "ANTYODAYA")
+        private val localNames = listOf("PASS", "MEMU", "DEMU", "EMU ", " EMU", "SUBURBAN", "LOCAL", "SHUTTLE")
+        private val localTypes = setOf("PAS", "PASS", "PSGR", "MEMU", "DEMU", "DMU", "EMU", "SUB", "SUBURBAN", "MMTS", "MTRO")
+        private val sfTypes = setOf("SUF", "SF", "RAJ", "SHT", "JSH", "DRNT", "DRN", "GBR", "HMS", "TEJ", "VB", "VBT")
+
+        /** From the NTES board's train type when known, else from the name and the number's first digits. */
+        fun of(no: String, name: String, type: String?): TrainKind {
+            val n = " ${name.uppercase()} "
+            val ty = type.orEmpty().trim().uppercase()
+            return when {
+                "VANDE" in n || ty.startsWith("VB") || "VANDE" in ty -> VandeBharat
+                ty in localTypes || localNames.any { it in n } -> Passenger
+                ty in sfTypes || "SUPERFAST" in ty || sfNames.any { it in n } -> Superfast
+                ty.isNotEmpty() && ty != "XXX" -> Express
+                no.length == 5 && no[0] in "34569" -> Passenger
+                no.length == 5 && no[0] == '7' -> Passenger
+                no.startsWith("12") || no.startsWith("20") || no.startsWith("22") -> Superfast
+                else -> Express
+            }
+        }
+    }
+}
+
 /** A train placed on the map. */
 data class MapTrain(
     val trainNo: String,
@@ -47,6 +78,7 @@ data class MapTrain(
     val destName: String = "",
     val destEta: String? = null,
     val kmLeft: Int? = null,
+    val kind: TrainKind = TrainKind.Express,
 )
 
 data class Viewport(val south: Double, val north: Double, val west: Double, val east: Double, val zoom: Double) {
@@ -74,6 +106,8 @@ class MapViewModel : ViewModel() {
     private val statusCache = ConcurrentHashMap<String, Cached>()
     private val boardCache = ConcurrentHashMap<String, Pair<Long, List<Pair<String, String>>>>()
     private val failed = ConcurrentHashMap<String, Long>()
+    /** Train type codes seen on station boards ("SUF", "MEX", "MEMU"…). */
+    private val types = ConcurrentHashMap<String, String>()
     private val gate = Semaphore(5)
 
     var trains by mutableStateOf<List<MapTrain>>(emptyList())
@@ -259,6 +293,7 @@ class MapViewModel : ViewModel() {
         boardCache[code]?.let { (t, l) -> if (System.currentTimeMillis() - t < 5 * 60_000) return l }
         val list = runCatching {
             gate.withPermit { Ntes.client.trainsAtStation(code, 2, null).second }
+                .onEach { bt -> (bt.type.ifBlank { bt.typeDesc }).takeIf { it.isNotBlank() }?.let { types[bt.number] = it } }
                 .filterNot { it.cancelled }
                 .filter { it.startDate.isNotEmpty() }
                 .map { it.number to it.startDate }
@@ -306,7 +341,9 @@ class MapViewModel : ViewModel() {
         publishJob?.cancel()
         publishJob = viewModelScope.launch {
             // Placing every train is real work; keep it off the main thread.
-            val all = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { statusCache.values.mapNotNull { place(it.status, it.at) } }
+            val all = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                statusCache.values.mapNotNull { c -> place(c.status, c.at)?.let { m -> m.copy(kind = TrainKind.of(m.trainNo, m.name, types[m.trainNo])) } }
+            }
             if (touching) { pendingPublish = true; return@launch }
             trains = when (f) {
                 "fav" -> all.filter { it.trainNo in fav }

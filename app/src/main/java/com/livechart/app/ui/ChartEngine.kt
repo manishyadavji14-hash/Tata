@@ -33,6 +33,8 @@ data class LoadProgress(
     val read: Set<String> = emptySet(),
     /** Coaches being read right now. */
     val inFlight: Set<String> = emptySet(),
+    /** coach -> class, for the class icon on each coach. */
+    val classes: Map<String, String> = emptyMap(),
     /** When anything last changed, to tell a slow IRCTC from a stuck one. */
     val updatedAt: Long = System.currentTimeMillis(),
 )
@@ -113,7 +115,7 @@ object ChartEngine {
             }
 
             // 1) Class vacancy lists: one call per class, a quick first answer.
-            emit(p.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, coaches = counts.toList(),
+            emit(p.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, coaches = counts.toList(), classes = coaches.associate { it.name to it.cls },
                 message = "Checking vacancy lists" + if (chartType == 2) " (second chart)" else " (first chart)"))
             val gate = Semaphore(4)
             val failedClasses = ArrayList<String>()

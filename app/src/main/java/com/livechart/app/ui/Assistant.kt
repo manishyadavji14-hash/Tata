@@ -25,6 +25,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.livechart.app.data.AiMemory
 import com.livechart.app.data.CloudLlm
 import com.livechart.app.data.LocalLlm
@@ -63,6 +66,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     var settings by remember { mutableStateOf(false) }
     var confirmDl by remember { mutableStateOf(false) }
     var showContext by remember { mutableStateOf(false) }
+    var attach by remember { mutableStateOf(false) }
     val hi = LocalHindi.current
     val list = rememberLazyListState()
     val tr: (String) -> String = { x -> Lang.t(hi, x) }
@@ -148,13 +152,26 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
             navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(38.dp).background(Brush.linearGradient(listOf(Color(0xFF3949AB), Color(0xFF8E24AA))), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Box(Modifier.size(42.dp).background(AiGradient, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text(t("Ask Livechart"), fontWeight = FontWeight.Bold)
-                        Text("Hindi · Hinglish · English · $engineLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t("Ask Livechart"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("Hindi · Hinglish · English · $engineLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // What the assistant is doing now.
+                        val d = dl
+                        val downloading = d != null && (d.status == android.app.DownloadManager.STATUS_RUNNING || d.status == android.app.DownloadManager.STATUS_PENDING)
+                        val (dot, state) = when {
+                            busy -> Brand.blue to tr("Thinking…")
+                            downloading && active != "offline" -> Color(0xFFE0A100) to "${tr("Downloading model")} ${if (d!!.total > 0) (d.done * 100 / d.total) else 0}%"
+                            else -> Brand.green to tr("Ready")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).background(dot, CircleShape))
+                            Spacer(Modifier.width(4.dp))
+                            Text(state, style = MaterialTheme.typography.labelSmall, color = dot, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             },
@@ -176,13 +193,13 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                     val m = msgs[i]
                     if (m.fromUser) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Surface(shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), color = MaterialTheme.colorScheme.inverseSurface, modifier = Modifier.widthIn(max = 300.dp)) {
-                                Text(m.text, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.inverseOnSurface)
+                            Surface(shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp), color = Brand.blue, shadowElevation = 1.dp, modifier = Modifier.widthIn(max = 300.dp)) {
+                                Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White)
                             }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                            Box(Modifier.size(30.dp).background(Brush.linearGradient(listOf(Color(0xFF3949AB), Color(0xFF8E24AA))), CircleShape), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(30.dp).background(AiGradient, CircleShape), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(8.dp))
@@ -193,17 +210,19 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                                         is AiCard.Live -> LiveMiniCard(c) { runAction(AiAction.Live(c.no)) }
                                     }
                                 }
-                                Surface(shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                                    Column(Modifier.padding(12.dp)) {
+                                // Answers that lead to an action are light blue, other answers lavender.
+                                val tone = if (m.actions.isNotEmpty()) Brand.blue else Brand.lavender
+                                Surface(shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = soft(tone, 0.09f), border = BorderStroke(1.dp, tone.copy(alpha = 0.16f))) {
+                                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                                         if (m.text == "…") Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(m.source) }
                                         else Text(m.text)
                                     }
                                 }
                                 if (m.actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     m.actions.forEach { a ->
-                                        Button(onClick = { runAction(a) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface)) {
+                                        Button(onClick = { runAction(a) }, shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors = solidButton(Brand.blue)) {
                                             Icon(when (a) { is AiAction.SeatsAll -> Icons.Default.AirlineSeatReclineNormal; is AiAction.Live -> Icons.Default.Train; is AiAction.Seats -> Icons.Default.EventSeat }, null, Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp)); Text(t(a.label), style = MaterialTheme.typography.labelMedium)
+                                            Spacer(Modifier.width(6.dp)); Text(t(a.label), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -211,7 +230,9 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                                     IconButton(onClick = { tts?.speak(m.text, TextToSpeech.QUEUE_FLUSH, null, "ans$i") }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.VolumeUp, t("Read aloud"), Modifier.size(18.dp)) }
                                     IconButton(onClick = { clip.setText(AnnotatedString(m.text)) }, Modifier.size(32.dp)) { Icon(Icons.Default.ContentCopy, t("Copy"), Modifier.size(16.dp)) }
                                     Spacer(Modifier.width(4.dp))
-                                    Text(m.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (m.source.isNotBlank()) Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                                        Text(m.source, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -224,7 +245,16 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                     if (r != null) addAll(ChartFacts.QUICK.take(4))
                     if (isEmpty()) { add("Kanpur to Gwalior"); add("Where is 12801?"); add(ChartFacts.QUICK[4]) }
                 }
-                chips.forEach { q -> SuggestionChip(onClick = { send(q) }, label = { Text(t(q)) }) }
+                chips.forEach { q ->
+                    val (emoji, c) = chipLook(q)
+                    Surface(onClick = { send(q) }, shape = RoundedCornerShape(12.dp), color = soft(c, 0.10f), border = BorderStroke(1.dp, c.copy(alpha = 0.3f))) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(emoji, fontSize = 14.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(t(q), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -232,13 +262,43 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                 Text(if (active == "cloud") tr("Chats stay on this phone; questions go to") + " ${cloud.provider}" else tr("Chats and memory stay on this phone"),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text(t("Type or speak your question")) }, maxLines = 3, shape = RoundedCornerShape(24.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = if (isDarkUi()) 0.dp else 3.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.weight(1f)) {
+                    Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Paperclip: put one of your recent searches into the question.
+                        Box {
+                            IconButton(onClick = { attach = true }) { Icon(Icons.Default.AttachFile, t("Add a recent search"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            DropdownMenu(expanded = attach, onDismissRequest = { attach = false }) {
+                                val recent = buildList {
+                                    if (r != null) add("💺 ${r.composition.trainNo} ${r.code(r.boardIdx)} → ${r.code(r.destIdx)}" to ChartFacts.QUICK[0])
+                                    nav.searches.filter { it.kind == "between" }.take(3).forEach { sr ->
+                                        val a = stationOf(sr.a); val b = stationOf(sr.b)
+                                        add("🗺️ ${a.first} → ${b.first}" to "${a.second} to ${b.second}")
+                                    }
+                                    nav.searches.filter { it.kind == "train" }.take(3).forEach { sr -> add("🚆 ${sr.a} ${sr.title.toTitleCase()}" to "Where is ${sr.a}?") }
+                                }
+                                if (recent.isEmpty()) DropdownMenuItem(text = { Text(t("No recent searches yet")) }, onClick = { attach = false }, enabled = false)
+                                recent.forEach { (label, q) -> DropdownMenuItem(text = { Text(label, maxLines = 1) }, onClick = { attach = false; input = q }) }
+                            }
+                        }
+                        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                            if (input.isEmpty()) Text(t("Type or speak your question"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            androidx.compose.foundation.text.BasicTextField(
+                                input, { input = it }, maxLines = 3,
+                                textStyle = androidx.compose.ui.text.TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Brand.blue), modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        IconButton(onClick = { send(input.trim()) }, enabled = !busy && input.isNotBlank()) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.AutoMirrored.Filled.Send, t("Send"), tint = if (input.isNotBlank()) Brand.blue else MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
-                if (input.isBlank() && !busy) FilledIconButton(onClick = { listen() }, Modifier.size(52.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.inverseSurface)) {
-                    Icon(Icons.Default.Mic, t("Speak"), tint = MaterialTheme.colorScheme.inverseOnSurface)
-                } else FilledIconButton(onClick = { send(input.trim()) }, enabled = !busy && input.isNotBlank(), modifier = Modifier.size(52.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.AutoMirrored.Filled.Send, t("Send"))
+                Box(Modifier.size(52.dp).shadow(4.dp, CircleShape).background(Brand.green, CircleShape).clip(CircleShape).clickable { listen() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Mic, t("Speak"), tint = Color.White)
                 }
             }
         }
@@ -337,3 +397,22 @@ private fun LiveMiniCard(c: AiCard.Live, onOpen: () -> Unit) {
         }
     }
 }
+
+/** Purple-to-blue, for the assistant's icon and avatar. */
+private val AiGradient = Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFF4F6BEA)))
+
+/** A picture and a colour for each quick question. */
+private fun chipLook(q: String): Pair<String, Color> {
+    val x = q.lowercase()
+    return when {
+        "change" in x -> "🔁" to Color(0xFF0E9F9A)
+        "seat" in x || "berth" in x || "सीट" in x -> "💺" to Brand.lavender
+        "tomorrow" in x || "कल" in x -> "📅" to Brand.blue
+        "coach" in x || "full" in x -> "🚃" to Color(0xFFE0A100)
+        "chart" in x -> "📋" to Brand.peach
+        "where" in x -> "🚆" to Color(0xFFE0A100)
+        " to " in x -> "🗺️" to Brand.blue
+        else -> "⚡" to Color(0xFFE0A100)
+    }
+}
+

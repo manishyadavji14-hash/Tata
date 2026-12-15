@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewWeek
@@ -19,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -143,53 +145,75 @@ fun stateLabel(s: BerthState) = when (s) {
 // ------------------------------------------------------------------ train picture
 
 /**
- * Drawn rake: an engine followed by coaches. Each car is tappable; the selected one is blue.
- * `badge` shows a small count on each car (e.g. berths free the whole way).
+ * Drawn train: an "All" tile, the coaches as orange cars with their names, and the engine at the end.
+ * Each car is tappable; the chosen one turns blue. `badge` is the number under each car (berths free the whole way).
  */
 @Composable
 fun TrainRake(coaches: List<RakeCoach>, selected: Int?, badge: (RakeCoach) -> Int?, onSelect: (Int?) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.Bottom,
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Surface(onClick = { onSelect(null) }, shape = RoundedCornerShape(10.dp), color = if (selected == null) Indigo else MaterialTheme.colorScheme.surfaceVariant) {
-            Text(t("All"), color = if (selected == null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 22.dp), fontWeight = FontWeight.Bold)
+        val all = selected == null
+        Surface(
+            onClick = { onSelect(null) }, shape = RoundedCornerShape(12.dp), color = if (all) Brand.blue else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, if (all) Brand.blue else MaterialTheme.colorScheme.outlineVariant), shadowElevation = if (all) 3.dp else 0.dp,
+            modifier = Modifier.size(width = 54.dp, height = 62.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) { Text(t("All"), color = if (all) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
+        coaches.forEachIndexed { i, c -> Car(c, i == selected, badge(c)) { onSelect(i) } }
         Engine()
-        coaches.forEachIndexed { i, c ->
-            Car(c, i == selected, badge(c)) { onSelect(i) }
-        }
     }
 }
 
+/** Locomotive with a sloped nose, facing right. */
 @Composable
 private fun Engine() {
-    Canvas(Modifier.size(width = 70.dp, height = 56.dp)) {
+    Canvas(Modifier.padding(start = 2.dp).size(width = 92.dp, height = 62.dp)) {
         val w = size.width; val h = size.height
-        drawRoundRect(Color(0xFFE65100), Offset(0f, h * 0.18f), Size(w * 0.95f, h * 0.62f), CornerRadius(14f, 14f))
-        drawRoundRect(Color(0xFF90CAF9), Offset(w * 0.55f, h * 0.26f), Size(w * 0.3f, h * 0.22f), CornerRadius(6f, 6f))
-        drawRect(Color(0xFF455A64), Offset(w * 0.12f, 0f), Size(w * 0.12f, h * 0.2f))
-        listOf(0.2f, 0.72f).forEach { drawCircle(Color(0xFF263238), h * 0.1f, Offset(w * it, h * 0.86f)) }
+        val body = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.02f, h * 0.14f); lineTo(w * 0.60f, h * 0.14f)
+            quadraticTo(w * 0.80f, h * 0.16f, w * 0.97f, h * 0.52f)
+            lineTo(w * 0.97f, h * 0.78f); lineTo(w * 0.02f, h * 0.78f); close()
+        }
+        drawPath(body, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFFF7A3D), Color(0xFFE2452B)), startY = h * 0.14f, endY = h * 0.78f))
+        // Windscreen, side windows, a yellow band and the headlight.
+        val screen = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.62f, h * 0.22f); quadraticTo(w * 0.76f, h * 0.24f, w * 0.88f, h * 0.48f); lineTo(w * 0.62f, h * 0.48f); close()
+        }
+        drawPath(screen, Color(0xFF1E2A44))
+        for (k in 0 until 2) drawRoundRect(Color(0xFFCFE6FF), Offset(w * (0.10f + k * 0.22f), h * 0.26f), Size(w * 0.16f, h * 0.18f), CornerRadius(4f, 4f))
+        drawRect(Color(0xFFFFC83D), Offset(w * 0.02f, h * 0.62f), Size(w * 0.95f, h * 0.05f))
+        drawCircle(Color(0xFFFFF4C2), h * 0.05f, Offset(w * 0.91f, h * 0.64f))
+        drawRect(Color(0xFF3A3F4B), Offset(w * 0.02f, h * 0.78f), Size(w * 0.95f, h * 0.06f))
+        listOf(0.16f, 0.30f, 0.66f, 0.80f).forEach { drawCircle(Color(0xFF2B2F3A), h * 0.075f, Offset(w * it, h * 0.89f)) }
     }
 }
 
 @Composable
 private fun Car(c: RakeCoach, selected: Boolean, badge: Int?, onClick: () -> Unit) {
-    val body = if (selected) Color(0xFF1E88E5) else coachColor(c.cls).let { if (c.cls == "SL" || c.cls.startsWith("3") || c.cls == "2A" || c.cls == "1A") Color(0xFFF57C00) else it }
-    Column(Modifier.padding(start = 4.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(width = 76.dp, height = 56.dp)) {
+    val top = if (selected) Color(0xFF5B86FF) else Color(0xFFFF7A3D)
+    val bottom = if (selected) Brand.blue else Color(0xFFE2452B)
+    Column(Modifier.padding(end = 3.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.TopCenter) {
+            Canvas(Modifier.size(width = 86.dp, height = 62.dp)) {
                 val w = size.width; val h = size.height
-                drawRoundRect(Color(0xFF37474F), Offset(w * 0.04f, h * 0.06f), Size(w * 0.92f, h * 0.16f), CornerRadius(10f, 10f))
-                drawRoundRect(body, Offset(w * 0.04f, h * 0.18f), Size(w * 0.92f, h * 0.58f), CornerRadius(10f, 10f))
-                for (k in 0 until 3) drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(w * (0.12f + k * 0.27f), h * 0.3f), Size(w * 0.18f, h * 0.18f), CornerRadius(4f, 4f))
-                listOf(0.22f, 0.78f).forEach { drawCircle(Color(0xFF263238), h * 0.09f, Offset(w * it, h * 0.86f)) }
-                if (selected) drawRoundRect(Color.White, Offset(w * 0.04f, h * 0.18f), Size(w * 0.92f, h * 0.58f), CornerRadius(10f, 10f), style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
+                drawRoundRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, bottom), startY = h * 0.10f, endY = h * 0.78f),
+                    Offset(w * 0.02f, h * 0.10f), Size(w * 0.96f, h * 0.68f), CornerRadius(14f, 14f))
+                drawRoundRect(Color.Black.copy(alpha = 0.18f), Offset(w * 0.02f, h * 0.10f), Size(w * 0.96f, h * 0.07f), CornerRadius(14f, 14f))
+                for (k in 0 until 4) drawRoundRect(Color(0xFFCFE6FF), Offset(w * (0.08f + k * 0.225f), h * 0.46f), Size(w * 0.16f, h * 0.15f), CornerRadius(4f, 4f))
+                drawRect(Color(0xFF3A3F4B), Offset(w * 0.02f, h * 0.78f), Size(w * 0.96f, h * 0.06f))
+                listOf(0.14f, 0.27f, 0.73f, 0.86f).forEach { drawCircle(Color(0xFF2B2F3A), h * 0.075f, Offset(w * it, h * 0.89f)) }
+                if (selected) drawRoundRect(Color.White, Offset(w * 0.02f, h * 0.10f), Size(w * 0.96f, h * 0.68f), CornerRadius(14f, 14f), style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
             }
-            Text(c.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+            // Coach name on a white plate.
+            Surface(color = Color.White, shape = RoundedCornerShape(5.dp), modifier = Modifier.padding(top = 11.dp)) {
+                Text(c.label, color = Color(0xFF172033), fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
+            }
         }
-        if (badge != null) Text(if (badge > 0) "$badge" else "–", style = MaterialTheme.typography.labelSmall, color = if (badge > 0) FreeTint else UnknownTint, fontWeight = FontWeight.Bold)
+        if (badge != null) Text(if (badge > 0) "$badge" else "–", style = MaterialTheme.typography.labelLarge, color = if (badge > 0) FreeTint else UnknownTint, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -329,11 +353,11 @@ private fun stateLabelPlain(s: BerthState) = when (s) {
     BerthState.Unknown -> "unknown"
 }
 
-/** Small tappable seat tile used in "More seats for this segment". */
+/** Small tappable seat tile used in "More seats for this segment": berth number, coach, berth type. */
 @Composable
 fun MiniSeat(v: Vacancy, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FreeTint.copy(alpha = 0.5f)), color = FreeTint.copy(alpha = 0.08f)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.widthIn(min = 50.dp).padding(horizontal = 10.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("${v.berthNo}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(v.coach, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(berthLetter(v.berthCode), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -341,22 +365,22 @@ fun MiniSeat(v: Vacancy, onClick: () -> Unit) {
     }
 }
 
-/** Seat card used in paths and lists. */
+/** Seat card used in paths and lists; the chosen seat has a green outline and a tick. */
 @Composable
 fun SeatCard(v: Vacancy, subtitle: String, state: BerthState, selected: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick, shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (selected) FreeTint else MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) FreeTint else MaterialTheme.colorScheme.outlineVariant),
+        color = if (selected) soft(FreeTint, 0.05f) else MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             BerthAvatar(v.berthCode, stateColor(state))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("${t("Seat")} ${v.berthNo} · ${t(berthName(v.berthCode))}", fontWeight = FontWeight.Bold)
+                Text("${t("Seat")} ${v.berthNo} · ${t(berthName(v.berthCode))}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selected) Icon(Icons.Default.CheckCircle, null, tint = FreeTint)
+            if (selected) Icon(Icons.Default.Check, null, tint = FreeTint, modifier = Modifier.size(26.dp))
         }
     }
 }

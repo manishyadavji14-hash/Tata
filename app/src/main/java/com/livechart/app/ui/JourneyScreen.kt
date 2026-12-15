@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
@@ -110,9 +111,9 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
                 Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                     ColorTabs(
                         listOf(
-                            ColorTab(t("Overview"), Icons.Default.Insights, Brand.blue),
-                            ColorTab(t("Paths"), Icons.Default.AltRoute, Brand.lavender, paths.size),
-                            ColorTab(t("All Seats"), Icons.Default.AirlineSeatReclineNormal, Brand.peach, vacantCount),
+                            ColorTab(t("Overview"), Icons.Default.Insights, Brand.blue, idle = Color(0xFF5B6478)),
+                            ColorTab(t("Paths"), Icons.Default.AltRoute, Brand.blue, paths.size, idle = Brand.lavender),
+                            ColorTab(t("All Seats"), Icons.Default.AirlineSeatReclineNormal, Color(0xFFFF6B3D), vacantCount, idle = Brand.peach),
                         ),
                         if (tab > 2) -1 else tab,
                     ) { tab = it }
@@ -134,7 +135,10 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
                     0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake, vacantCount,
                         onLive = onLive,
                         onPaths = { tab = 1 },
-                        onSeats = { f, cls -> seatView = if (f == SeatFilter.Whole || f == SeatFilter.Part) SeatView.Vacant else SeatView.All; seatClass = cls; selectedCoach = null; tab = 2 },
+                        onSeats = { f, cls ->
+                            seatView = when (f) { SeatFilter.Whole -> SeatView.Whole; SeatFilter.Part -> SeatView.Partial; else -> SeatView.All }
+                            seatClass = cls; selectedCoach = null; tab = 2
+                        },
                         onCoach = { i -> layoutFor = i },
                     )
                     1 -> pathsTab(vm, r, paths, classes, pathClass, { pathClass = it }) { v -> openBerth(v.cls, v.coach, v.berthNo, v.berthCode) }
@@ -517,11 +521,8 @@ private fun LazyListScope.pathsTab(
 ) {
     item {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = pathClass == null, onClick = { setClass(null) }, label = { Text(t("All")) })
-            classes.forEach { c ->
-                FilterChip(selected = pathClass == c, onClick = { setClass(c) }, label = { Text(className(c)) },
-                    leadingIcon = if (pathClass == c) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-            }
+            ChoicePill(t("All"), pathClass == null, { setClass(null) })
+            classes.forEach { c -> ChoicePill(t(className(c)), pathClass == c, { setClass(c) }) }
         }
     }
     if (paths.isEmpty()) {
@@ -534,13 +535,13 @@ private fun LazyListScope.pathsTab(
 @Composable
 private fun PathCard(vm: AppViewModel, r: ChartResult, n: Int, p: JourneyPath, onSeat: (Vacancy) -> Unit) {
     val ctx = LocalContext.current
-    val accent = when { p.direct -> FreeTint; p.whole -> Indigo; else -> PartTint }
+    val accent = when { p.direct -> Brand.green; p.whole -> Brand.blue; else -> PartTint }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(30.dp).background(accent, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(32.dp).background(accent, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
                 Text("${n + 1}", color = Color.White, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(if (p.direct) t("Direct journey") else if (p.whole) t("Seat hopping path") else t("Partial path"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -552,67 +553,86 @@ private fun PathCard(vm: AppViewModel, r: ChartResult, n: Int, p: JourneyPath, o
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (n == 0 && p.whole) Pill(t("Best"), FreeTint, filled = true)
-            else if (p.changes > 0) Pill("${p.changes} ${t(if (p.changes == 1) "change" else "changes")}", Indigo)
+            if (n == 0 && p.whole) OutlinePill(t("Best"), Brand.green)
+            else if (p.changes > 0) OutlinePill("${p.changes} ${t(if (p.changes == 1) "change" else "changes")}", Brand.blue)
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("✓ ${t("Verified against chart")} ${r.chartType}", FreeTint)
-            if (p.classes.size > 1 || (r.homeClass != null && p.classes.any { it != r.homeClass })) Pill(t("Other class: ask TTE"), PartTint)
+            OutlinePill("✓ ${t("Verified against chart")} ${r.chartType}", Brand.green)
+            if (p.classes.size > 1 || (r.homeClass != null && p.classes.any { it != r.homeClass })) OutlinePill(t("Other class: ask TTE"), PartTint)
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         val events = (p.legs.map { it.boardIdx to (it as Any) } + p.gaps.map { it.fromIdx to (it as Any) }).sortedBy { it.first }
         events.forEachIndexed { k, (_, ev) ->
             when (ev) {
-                is com.livechart.app.domain.PathLeg -> LegBlock(r, ev, k, onSeat)
+                is com.livechart.app.domain.PathLeg -> LegBlock(r, ev, onSeat)
                 is com.livechart.app.domain.Gap -> GapBlock(r, ev)
             }
             val next = events.getOrNull(k + 1)?.second
             if (ev is com.livechart.app.domain.PathLeg && next is com.livechart.app.domain.PathLeg) {
-                Surface(color = PartTint.copy(alpha = 0.12f), shape = RoundedCornerShape(10.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                Surface(color = soft(PartTint, 0.12f), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, PartTint.copy(alpha = 0.3f)), modifier = Modifier.padding(vertical = 8.dp)) {
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.SwapHoriz, null, tint = PartTint, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("${t("Switch seat at")} ${r.stations[next.boardIdx].name} → ${next.seat.coach} ${next.seat.berthNo}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = PartTint)
                     }
                 }
-            }
+            } else if (k < events.lastIndex) Spacer(Modifier.height(8.dp))
         }
         Spacer(Modifier.height(10.dp))
-        if (p.whole) Pill("⚑ ${t("Destination reached")}", FreeTint)
+        if (p.whole) OutlinePill("⚑ ${t("Destination reached")}", Brand.green)
         Spacer(Modifier.height(12.dp))
         val savedMsg = t("Saved to Trips → My routes")
         Button(
             onClick = { vm.saveRoute(r, p); Toast.makeText(ctx, savedMsg, Toast.LENGTH_SHORT).show() },
-            modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Indigo, contentColor = androidx.compose.ui.graphics.Color.White),
-        ) { Icon(Icons.Default.Bookmark, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Save as my route")) }
+            modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(12.dp), colors = solidButton(Brand.blue),
+        ) { Icon(Icons.Default.Bookmark, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Save as my route"), fontWeight = FontWeight.Bold) }
     }
 }
 
+/** "KANPUR CENTRAL JN. (CNB)" on a light green chip. */
 @Composable
-private fun LegBlock(r: ChartResult, leg: com.livechart.app.domain.PathLeg, k: Int, onSeat: (Vacancy) -> Unit) {
+private fun RouteStationChip(name: String, code: String, modifier: Modifier = Modifier) {
+    Surface(color = soft(Brand.green, 0.12f), shape = RoundedCornerShape(8.dp), modifier = modifier) {
+        Text(
+            "${name.ifBlank { code }.uppercase()} ($code)", color = if (isDarkUi()) Color(0xFF8BE0B5) else Color(0xFF0E6B43),
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LegBlock(r: ChartResult, leg: com.livechart.app.domain.PathLeg, onSeat: (Vacancy) -> Unit) {
     var more by remember { mutableStateOf(false) }
     val v = leg.seat
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)) {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StationChip(r.code(leg.boardIdx), r.stations[leg.boardIdx].name)
-                Text("  →  ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                StationChip(r.code(leg.leaveIdx), r.stations[leg.leaveIdx].name, accent = leg.leaveIdx == r.destIdx)
+                RouteStationChip(r.stations[leg.boardIdx].name, r.code(leg.boardIdx), Modifier.weight(1f, fill = false))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.padding(horizontal = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                RouteStationChip(r.stations[leg.leaveIdx].name, r.code(leg.leaveIdx), Modifier.weight(1f, fill = false))
             }
             SeatCard(
-                v, "${t("Coach")} ${v.coach} · ${className(v.cls)}" + if (v.toIdx > r.destIdx && leg.leaveIdx == r.destIdx) " · " + t("stays free after your stop") else "",
+                v, "${t("Coach")} ${v.coach} · ${t(className(v.cls))}" + if (v.toIdx > r.destIdx && leg.leaveIdx == r.destIdx) " · " + t("stays free after your stop") else "",
                 BerthState.FullFree, selected = true,
             ) { onSeat(v) }
             if (leg.alternatives.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().clickable { more = !more }, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.EventSeat, null, Modifier.size(16.dp), tint = Indigo)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.EventSeat, null, Modifier.size(16.dp), tint = Brand.blue)
                     Spacer(Modifier.width(6.dp))
-                    Text("${t("More seats for this segment")} (${leg.alternatives.size})", style = MaterialTheme.typography.labelLarge, color = Indigo, modifier = Modifier.weight(1f))
-                    Text(if (more) t("Hide") else t("See all"), style = MaterialTheme.typography.labelMedium, color = Indigo)
+                    Text("${t("More seats for this segment")} (${leg.alternatives.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(if (more) t("Hide") else t("See all"), style = MaterialTheme.typography.labelLarge, color = Brand.blue, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { more = !more }.padding(horizontal = 4.dp, vertical = 2.dp))
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(if (more) leg.alternatives else leg.alternatives.take(6)) { alt -> MiniSeat(alt) { onSeat(alt) } }
+                if (more) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        leg.alternatives.take(60).forEach { alt -> MiniSeat(alt) { onSeat(alt) } }
+                    }
+                    if (leg.alternatives.size > 60) Text("+${leg.alternatives.size - 60} ${t("more")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(leg.alternatives.take(8)) { alt -> MiniSeat(alt) { onSeat(alt) } }
                 }
             }
         }
@@ -621,7 +641,7 @@ private fun LegBlock(r: ChartResult, leg: com.livechart.app.domain.PathLeg, k: I
 
 @Composable
 private fun GapBlock(r: ChartResult, g: com.livechart.app.domain.Gap) {
-    Surface(shape = RoundedCornerShape(14.dp), color = BookedTint.copy(alpha = 0.10f), modifier = Modifier.padding(vertical = 4.dp)) {
+    Surface(shape = RoundedCornerShape(14.dp), color = soft(BookedTint, 0.10f), border = BorderStroke(1.dp, BookedTint.copy(alpha = 0.3f))) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Warning, null, tint = BookedTint)
             Spacer(Modifier.width(8.dp))
