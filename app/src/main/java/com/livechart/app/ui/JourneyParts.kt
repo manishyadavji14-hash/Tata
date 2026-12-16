@@ -179,6 +179,7 @@ private fun SourceCard(vm: AppViewModel, src: ChartSource) {
                         ChartCheck.NewerLoading -> t("A newer chart is out. Reading it now; this one stays until it is ready.")
                         ChartCheck.CheckFailed -> t("Could not reach IRCTC to check for a newer chart. Showing the saved one.")
                         ChartCheck.NewerFailed -> t("A newer chart is out but could not be read yet. Tap Rescan to try again.")
+                        ChartCheck.Offline -> t("Offline · saved {0}. No internet, so this is the chart saved on this phone.").withArgs(clock(src.readAt))
                         ChartCheck.None -> if (!src.saved) t("Saved on this phone. Opening this journey again is instant until a new chart comes.") else ""
                     }
                     if (line.isNotEmpty()) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {

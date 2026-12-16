@@ -55,7 +55,10 @@ private enum class SeatFilter { All, Whole, Part, Booked, Unknown }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}, onBack: (() -> Unit)? = null) {
+fun ResultScreen(
+    vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}, onBack: (() -> Unit)? = null,
+    watches: List<com.livechart.app.data.SeatWatch> = emptyList(),
+) {
     val goBack = onBack ?: { vm.leaveResult() }
     BackHandler { goBack() }
     val ctx = LocalContext.current
@@ -134,6 +137,7 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
                 vm.error?.let { e -> item { Text(t(e), color = MaterialTheme.colorScheme.error) } }
                 item { TrainAlertBanner(r.composition.trainNo, runStart = com.livechart.app.data.TimeUtil.parseNtesDate(r.composition.trainStartDate)) }
                 if (tab <= 2) item { ChartStatusCard(vm, r) { info = true } }
+                if (tab == 0 && !r.scanning) item { WatchCard(vm, r, watches) }
                 when (tab) {
                     0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake, vacantCount,
                         onLive = onLive,
@@ -164,6 +168,7 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
             ref, r, vm.coachCharts["${ref.cls}|${ref.coach}"]?.firstOrNull { it.berthNo == ref.berthNo },
             onLayout = { layoutFor = rake.indexOfFirst { it.label == ref.coach && it.cls == ref.cls }.coerceAtLeast(0); detail = null },
             onDismiss = { detail = null },
+            guide = coachSpot(r.composition, ref.coach, ref.cls, r.code(b), vm.liveStops[r.code(b)]),
         )
     }
     layoutFor?.let { i ->
@@ -582,7 +587,7 @@ private fun PathCard(vm: AppViewModel, r: ChartResult, n: Int, p: JourneyPath, o
         val events = (p.legs.map { it.boardIdx to (it as Any) } + p.gaps.map { it.fromIdx to (it as Any) }).sortedBy { it.first }
         events.forEachIndexed { k, (_, ev) ->
             when (ev) {
-                is com.livechart.app.domain.PathLeg -> LegBlock(r, ev, onSeat)
+                is com.livechart.app.domain.PathLeg -> LegBlock(vm, r, ev, onSeat)
                 is com.livechart.app.domain.Gap -> GapBlock(r, ev)
             }
             val next = events.getOrNull(k + 1)?.second
@@ -621,7 +626,7 @@ private fun RouteStationChip(name: String, code: String, modifier: Modifier = Mo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LegBlock(r: ChartResult, leg: com.livechart.app.domain.PathLeg, onSeat: (Vacancy) -> Unit) {
+private fun LegBlock(vm: AppViewModel, r: ChartResult, leg: com.livechart.app.domain.PathLeg, onSeat: (Vacancy) -> Unit) {
     var more by remember { mutableStateOf(false) }
     val v = leg.seat
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))) {
@@ -635,6 +640,9 @@ private fun LegBlock(r: ChartResult, leg: com.livechart.app.domain.PathLeg, onSe
                 v, "${t("Coach")} ${v.coach} · ${t(className(v.cls))}" + if (v.toIdx > r.destIdx && leg.leaveIdx == r.destIdx) " · " + t("stays free after your stop") else "",
                 BerthState.FullFree, selected = true,
             ) { onSeat(v) }
+            // Where to stand for this seat at the station where it starts.
+            val at = r.code(leg.boardIdx)
+            CoachGuideLine(coachSpot(r.composition, v.coach, v.cls, at, vm.liveStops[at]), Modifier.padding(start = 4.dp))
             if (leg.alternatives.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.EventSeat, null, Modifier.size(16.dp), tint = Brand.blue)

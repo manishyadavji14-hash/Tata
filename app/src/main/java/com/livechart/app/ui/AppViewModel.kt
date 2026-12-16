@@ -495,6 +495,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Snapshot(built.fetchedAt, read.chartType, built.composition.remote, built.vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
         ) else result?.history.orEmpty()
         result = built.copy(history = hist)
+        if (!partial) loadLiveStops(built.composition)
         // A finished read has every coach chart it could get; while reading, charts are added as they come.
         coachCharts = if (partial) coachCharts + read.coachCharts else read.coachCharts
         if (!partial) {
@@ -565,6 +566,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         opening = false
         source = ChartSource(prev.scannedAt, saved = true, check = if (prev.final) ChartCheck.Final else ChartCheck.NoNewer, checkedAt = prev.checkedAt, classes = prev.classes)
+        // Without internet the saved chart is all there is: say so at once instead of waiting for the check to fail.
+        if (!prev.final && !com.livechart.app.data.Net.online(getApplication())) {
+            source = source?.copy(check = ChartCheck.Offline)
+            return
+        }
         if (prev.fresh) return
         source = source?.copy(check = ChartCheck.Checking)
         val comp = kotlinx.coroutines.withTimeoutOrNull(20_000) { runCatching { client.composition(trainNo, date.toString(), board) }.getOrNull() }
@@ -587,6 +593,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Reads the chart from IRCTC. `known` = composition fetched already; `prev` = the saved read, kept on screen until this one is done. */
     private suspend fun scan(s: Schedule, bi: Int, di: Int, known: Composition?, prev: SavedChart?) {
         if (loading) return
+        if (!com.livechart.app.data.Net.online(getApplication())) {
+            opening = false
+            error = if (result != null) "No internet. Showing the chart saved on this phone."
+            else "No internet connection. Charts you read before open without internet from Saved charts."
+            source = source?.copy(check = ChartCheck.Offline)
+            return
+        }
         val id = ++scanId
         loading = true
         opening = false
@@ -668,6 +681,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prev == null || result == null) return
         val src = source ?: return
         source = src.copy(check = if (src.check == ChartCheck.NewerLoading) ChartCheck.NewerFailed else src.check)
+    }
+
+    /** This run's stops from NTES (platform and coach order at each station), for the coach position guide. */
+    var liveStops by mutableStateOf<Map<String, com.livechart.app.data.LiveStop>>(emptyMap())
+        private set
+    private var liveStopsKey = ""
+
+    private fun loadLiveStops(comp: Composition) {
+        val key = "$trainNo|${comp.trainStartDate}"
+        if (key == liveStopsKey) return
+        liveStopsKey = key
+        liveStops = emptyMap()
+        val no = trainNo
+        viewModelScope.launch {
+            val sd = runCatching { LocalDate.parse(comp.trainStartDate.take(10)) }.getOrNull() ?: return@launch
+            val st = runCatching { Ntes.client.liveStatus(no, com.livechart.app.data.NtesClient.date(sd), keep = true) }.getOrNull() ?: return@launch
+            if (liveStopsKey == key) liveStops = st.stops.associateBy { it.code }
+        }
+    }
+
+    /**
+     * "Tell me when a berth like this is free." From a chart on screen, the berths that already match are counted as
+     * told, so only berths that free up in a later chart are notified.
+     */
+    fun addWatch(pref: ComfortPref) {
+        val app = getApplication<Application>()
+        val r = result
+        val s = schedule ?: r?.schedule ?: return
+        val from = r?.code(r.boardIdx) ?: boarding ?: return
+        val to = r?.code(r.destIdx) ?: destination ?: return
+        val read = lastRead
+        var reported = emptySet<String>()
+        var key = ""
+        var found = -1
+        if (r != null && read != null && !r.scanning && read.chartType == latestChart(read.composition)) {
+            val hits = hitsOf(read, r.schedule, r.boardIdx, r.destIdx)
+            val match = com.livechart.app.work.ChartReader.matching(hits, pref)
+            reported = match.map { "${it.cls}|${it.coach}|${it.no}" }.toSet()
+            key = com.livechart.app.work.ChartReader.chartKey(read.composition)
+            found = match.size
+        }
+        store.upsertWatch(
+            com.livechart.app.data.SeatWatch(
+                id = System.currentTimeMillis(), trainNo = trainNo, trainName = r?.composition?.trainName?.ifBlank { null } ?: s.trainName,
+                date = date.toString(), from = from, to = to, classes = pref.classes, berths = pref.berths.map { it.name }.toSet(),
+                wholeOnly = pref.wholeOnly, reported = reported, chartKey = key, found = found, checkedAt = if (key.isNotEmpty()) System.currentTimeMillis() else 0L,
+            )
+        )
+        com.livechart.app.work.BackgroundWorker.runNow(app)
+        onJourneysChanged()
     }
 
     companion object {

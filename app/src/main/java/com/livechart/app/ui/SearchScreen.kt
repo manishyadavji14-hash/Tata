@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -49,8 +50,10 @@ private val COMMON_CLASSES = listOf("SL", "3E", "3A", "2A", "1A", "CC", "EC", "2
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
+fun SearchScreen(vm: AppViewModel, onSavedCharts: (() -> Unit)? = null, onAllTrains: () -> Unit = {}) {
     var pickBoarding by remember { mutableStateOf(false) }
+    var watch by remember { mutableStateOf(false) }
+    var watchSaved by remember { mutableStateOf(false) }
     var pickDest by remember { mutableStateOf(false) }
     var trainFocused by remember { mutableStateOf(false) }
     val schedule = vm.schedule
@@ -155,6 +158,16 @@ fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
         androidx.compose.material3.OutlinedButton(onClick = { onAllTrains() }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
             Icon(Icons.Default.Search, null); Spacer(Modifier.size(8.dp)); Text(t("Search all trains between two stations"))
         }
+        // Chart not out yet (or no seat now): watch the next charts in the background.
+        androidx.compose.material3.OutlinedButton(
+            onClick = { watch = true }, enabled = schedule != null && bIdx >= 0 && dIdx > bIdx, modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Icon(Icons.Default.NotificationsActive, null); Spacer(Modifier.size(8.dp))
+            Text(if (watchSaved) t("Watching · you will get a notification") else t("Seat watch: tell me when a berth frees up"))
+        }
+        if (onSavedCharts != null) TextButton(onClick = onSavedCharts, modifier = Modifier.fillMaxWidth()) {
+            Text("💾 " + t("Saved charts (open without internet)"), fontWeight = FontWeight.Bold)
+        }
 
         vm.error?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -170,6 +183,8 @@ fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
         )
     }
 
+    if (watch) SeatWatchDialog(ComfortPrefs.current, "${vm.trainNo} · ${vm.boarding.orEmpty()} → ${vm.destination.orEmpty()}",
+        onSave = { vm.addWatch(it); watch = false; watchSaved = true }, onDismiss = { watch = false })
     if (pickBoarding && schedule != null) {
         StationPickerDialog(t("Boarding station"), schedule.stations, 0, schedule.stations.lastIndex - 1, onPick = {
             vm.boarding = it.code

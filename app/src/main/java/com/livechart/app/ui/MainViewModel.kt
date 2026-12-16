@@ -30,6 +30,8 @@ sealed interface Route {
     /** One train's chart (the AppViewModel's journey) opened from another screen; Back returns there. */
     data object Chart : Route
     data class Map(val focusTrain: String? = null, val station: String? = null) : Route
+    /** Charts saved on the phone, to open without typing anything (and without internet). */
+    data object SavedCharts : Route
 }
 
 /** Navigation plus the small amount of state shared between screens. */
@@ -65,6 +67,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var favourites by mutableStateOf(store.favourites)
         private set
+    var watches by mutableStateOf(store.watches())
+        private set
+
+    fun removeWatch(id: Long) {
+        store.removeWatch(id)
+        watches = store.watches()
+    }
+
+    fun toggleWatch(id: Long) {
+        store.updateWatch(id) { it.copy(active = !it.active, note = "") }
+        watches = store.watches()
+        com.livechart.app.work.BackgroundWorker.runNow(getApplication())
+    }
 
     fun toggleFavourite(trainNo: String) {
         favourites = if (trainNo in favourites) favourites - trainNo else favourites + trainNo
@@ -124,6 +139,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         alarms = store.alarms()
         searches = store.searches()
         routes = store.routes()
+        watches = store.watches()
         // The seat screen may have saved a newer journey.
         journeyFrom = store.lastFrom
         journeyTo = store.lastTo

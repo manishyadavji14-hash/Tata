@@ -241,6 +241,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
                 TrainAlertBanner(route.trainNo, Modifier.padding(horizontal = 10.dp, vertical = 2.dp), runStart = TimeUtil.parseNtesDate(vm.startDate))
+                if (s != null && s.savedAt > 0) OfflineBanner(s.savedAt, Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 if (s != null && est != null) NowCard(s, est, probably = remember(s, est, vm.route, tick) { com.livechart.app.data.PassingTimes.probablyPassed(s, est, vm.route) })
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
                 if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())

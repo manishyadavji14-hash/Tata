@@ -195,6 +195,8 @@ class IrctcClient(context: Context) {
         val f = File(scheduleDir, "$trainNo.json")
         val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 3L * 24 * 3600 * 1000
         if (!force && fresh) runCatching { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
+        // Offline: the saved route at once, instead of four failed attempts and the WebView.
+        if (f.exists() && !Net.online(appContext)) runCatching { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
         val text = try {
             send(
                 "GET",

@@ -128,6 +128,7 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
                 SortHeader(t("EXPECTED"), vm.sort == BoardSort.Expected) { vm.sort = BoardSort.Expected }
             }
             if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (vm.savedAt > 0 && vm.items.isNotEmpty()) OfflineBanner(vm.savedAt, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             if (!vm.loading && vm.error == null && list.isEmpty()) Text(t("No trains in this time window."), Modifier.padding(16.dp))
             LazyColumn {

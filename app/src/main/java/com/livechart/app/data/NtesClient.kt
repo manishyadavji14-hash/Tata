@@ -154,7 +154,12 @@ data class LiveStatus(
     val coveredKm: Int,
     val reachedDestination: Boolean,
     val stops: List<LiveStop>,
+    /** When this copy was saved on the phone; 0 = just fetched from NTES. */
+    val savedAt: Long = 0L,
 )
+
+/** A station board, and when it was saved on the phone (0 = just fetched). */
+data class StationBoard(val stationName: String, val trains: List<BoardTrain>, val savedAt: Long = 0L)
 
 // ------------------------------------------------------------------ client
 
@@ -164,6 +169,59 @@ class NtesClient {
         private val JSON = "application/json".toMediaType()
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
         fun date(d: LocalDate): String = d.format(DATE)
+
+        /** Marker put in a JSON reply that came from the phone instead of NTES: when it was saved (epoch ms). */
+        const val SAVED_AT = "_savedAt"
+        private const val KEEP_MS = 3 * 24 * 3600_000L
+        private const val MAX_FILES = 150
+
+        @Volatile
+        private var appContext: android.content.Context? = null
+
+        /** Lets the client keep the last live status and station boards for offline use. */
+        fun init(ctx: android.content.Context) {
+            appContext = ctx.applicationContext
+        }
+
+        private fun dir(): java.io.File? = appContext?.let { java.io.File(it.filesDir, "ntes").apply { mkdirs() } }
+    }
+
+    private fun savedFile(query: String): java.io.File? = dir()?.let { java.io.File(it, NtesCrypto.md5Upper(query) + ".json") }
+
+    /** The last reply saved for this query, marked with [SAVED_AT]; null if there is none. */
+    private fun saved(query: String): JSONObject? {
+        val f = savedFile(query)?.takeIf { it.exists() } ?: return null
+        if (System.currentTimeMillis() - f.lastModified() > KEEP_MS) return null
+        return runCatching { JSONObject(f.readText()).put(SAVED_AT, f.lastModified()) }.getOrNull()
+    }
+
+    private fun save(query: String, o: JSONObject) {
+        runCatching {
+            val d = dir() ?: return
+            val f = savedFile(query) ?: return
+            val tmp = java.io.File(d, f.name + ".tmp")
+            tmp.writeText(o.toString())
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            val now = System.currentTimeMillis()
+            val files = d.listFiles { x -> x.name.endsWith(".json") }?.toList().orEmpty()
+            files.filter { now - it.lastModified() > KEEP_MS }.forEach { it.delete() }
+            files.filter { it.exists() }.sortedByDescending { it.lastModified() }.drop(MAX_FILES).forEach { it.delete() }
+        }
+    }
+
+    /**
+     * Like [call], and the answer is also kept on the phone. Without internet, or when NTES cannot be reached,
+     * the copy saved last time is returned instead (it carries [SAVED_AT]). The network is checked first, so an
+     * offline phone does not wait for four failed attempts.
+     */
+    suspend fun callKept(query: String): JSONObject = withContext(Dispatchers.IO) {
+        val ctx = appContext
+        if (ctx != null && !Net.online(ctx)) saved(query)?.let { return@withContext it }
+        try {
+            call(query).also { save(query, it) }
+        } catch (e: NetworkException) {
+            saved(query) ?: throw e
+        }
     }
 
     private val http = OkHttpClient.Builder()
@@ -193,7 +251,7 @@ class NtesClient {
                     .post(body.toRequestBody(JSON))
                     .build()
                 val text = http.newCall(req).execute().use { it.body?.string().orEmpty() }
-                if (text.isBlank()) throw IrctcException("NTES sent an empty reply. Try again.")
+                if (text.isBlank()) throw NetworkException("NTES sent an empty reply. Try again.")
                 val outer = JSONObject(text)
                 val plain = if (outer.has("jsonIn")) NtesCrypto.decode(outer.getString("jsonIn")) else text
                 lastRaw = plain
@@ -207,13 +265,17 @@ class NtesClient {
                     if (!hasData) throw IrctcException(alert)
                 }
                 return@withContext obj
+            } catch (e: NetworkException) {
+                lastErr = e
             } catch (e: IrctcException) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastErr = e
             }
         }
-        throw IrctcException("Could not reach NTES (${lastErr?.javaClass?.simpleName}). Check internet and turn off VPN.")
+        throw NetworkException("Could not reach NTES (${lastErr?.javaClass?.simpleName}). Check internet and turn off VPN.")
     }
 
     private fun q(sub: String, vararg params: Pair<String, String>): String =
@@ -241,8 +303,13 @@ class NtesClient {
         return emptyList()
     }
 
-    suspend fun trainsAtStation(station: String, hours: Int, toStation: String?): Pair<String, List<BoardTrain>> {
-        val o = call(q("TrainsAtStationJson", "jStation" to station, "nHr" to hours.toString(), "jToStation" to (toStation ?: "")))
+    suspend fun trainsAtStation(station: String, hours: Int, toStation: String?): Pair<String, List<BoardTrain>> =
+        board(station, hours, toStation, keep = false).let { it.stationName to it.trains }
+
+    /** Station board; with `keep`, the last one is saved and shown when there is no internet. */
+    suspend fun board(station: String, hours: Int, toStation: String?, keep: Boolean): StationBoard {
+        val query = q("TrainsAtStationJson", "jStation" to station, "nHr" to hours.toString(), "jToStation" to (toStation ?: ""))
+        val o = if (keep) callKept(query) else call(query)
         val list = o.arr("TrainsAtStation").objects().map {
             BoardTrain(
                 number = it.s("TrainNumber"), name = it.s("TrainName"), nameHi = it.s("TrainHindiName"),
@@ -257,7 +324,7 @@ class NtesClient {
                 coachPosition = it.s("departureCoachPosition").ifEmpty { it.s("arrivalCoachPosition") },
             )
         }
-        return o.s("StationName") to list
+        return StationBoard(o.s("StationName"), list, o.optLong(SAVED_AT))
     }
 
     suspend fun trainsBetween(from: String, to: String): List<BetweenTrain> {
@@ -278,16 +345,19 @@ class NtesClient {
         }.filter { it.number.isNotEmpty() }
     }
 
-    suspend fun instances(trainNo: String): Pair<String, List<TrainInstance>> {
-        val o = call(q("GetTrainInstance", "trainNo" to trainNo))
+    suspend fun instances(trainNo: String, keep: Boolean = false): Pair<String, List<TrainInstance>> {
+        val query = q("GetTrainInstance", "trainNo" to trainNo)
+        val o = if (keep) callKept(query) else call(query)
         val list = o.arr("vInstanceList").objects().map {
             TrainInstance(it.s("startDate"), it.optInt("trainStatus", 0), it.s("trainPosition"), it.s("excpMsg"))
         }
         return o.s("TrainName") to list
     }
 
-    suspend fun liveStatus(trainNo: String, startDate: String): LiveStatus {
-        val o = call(q("ShowFullRunJson", "trainNo" to trainNo, "jStation" to "", "startDate" to startDate))
+    /** Live running status; with `keep`, the last one is saved and shown when there is no internet. */
+    suspend fun liveStatus(trainNo: String, startDate: String, keep: Boolean = false): LiveStatus {
+        val query = q("ShowFullRunJson", "trainNo" to trainNo, "jStation" to "", "startDate" to startDate)
+        val o = if (keep) callKept(query) else call(query)
         val stops = o.arr("STNS").objects().mapIndexed { i, s ->
             LiveStop(
                 sr = s.s("Sr").toIntOrNull() ?: (i + 1),
@@ -313,6 +383,7 @@ class NtesClient {
             delayMin = o.s("LDEL"), totalKm = o.s("TTLDIST").toIntOrNull() ?: 0,
             coveredKm = o.s("LDSRC").toIntOrNull() ?: 0, reachedDestination = o.flag("isArrDSTN"),
             stops = stops,
+            savedAt = o.optLong(SAVED_AT),
         )
     }
 }
@@ -321,8 +392,9 @@ class NtesClient {
  * Every station on the route, including ones the train passes without stopping.
  * NTES sends tokens like "12!MZP" or "12!MZP!MIRZAPUR"; returns serial -> (code, name).
  */
-suspend fun NtesClient.fullRoute(trainNo: String, startDate: String): Map<Int, Pair<String, String>> {
-    val o = call("service=TrainRunningMob&subService=GetFullScheduleJson&trainNo=$trainNo&startDate=$startDate")
+suspend fun NtesClient.fullRoute(trainNo: String, startDate: String, keep: Boolean = false): Map<Int, Pair<String, String>> {
+    val query = "service=TrainRunningMob&subService=GetFullScheduleJson&trainNo=$trainNo&startDate=$startDate"
+    val o = if (keep) callKept(query) else call(query)
     val arr = o.arr("stations")
     val out = LinkedHashMap<Int, Pair<String, String>>()
     for (i in 0 until arr.length()) {

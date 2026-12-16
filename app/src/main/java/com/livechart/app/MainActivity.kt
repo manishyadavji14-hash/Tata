@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Notifier.createChannels(this)
+        com.livechart.app.data.NtesClient.init(applicationContext)
         com.livechart.app.work.AlarmService.channels(this)
         Thread { com.livechart.app.data.StationDb.init(applicationContext) }.start()
         com.livechart.app.work.AlarmService.sync(this)
@@ -126,6 +127,8 @@ class MainActivity : ComponentActivity() {
             "live" -> nav.open(Route.Live(train, intent.getStringExtra("date")))
             // A background seat scan: show what it found (or its progress).
             "seats" -> { chart.showPartial = true; chart.seenScan(); nav.goTab(Tab.Seats) }
+            // Chart out for a waitlisted or RAC PNR: the PNR screen with the number filled in and a fresh captcha.
+            "pnr" -> intent.getStringExtra("pnr")?.let { nav.pendingPnr = it; nav.goTab(Tab.Pnr) }
             "alarms" -> nav.open(Route.Alarms)
             "specials" -> nav.open(Route.Specials)
         }

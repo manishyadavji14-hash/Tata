@@ -84,7 +84,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         viewModelScope.launch {
             loading = true
             try {
-                val (name, list) = Ntes.client.instances(no)
+                val (name, list) = Ntes.client.instances(no, keep = true)
                 trainName = name
                 instances = list
                 // Prefer a running instance, then the most recent one that has started.
@@ -154,13 +154,16 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         loading = true
         if (!quiet) error = null
         try {
-            if (route.isEmpty()) route = runCatching { Ntes.client.fullRoute(trainNo, startDate) }.getOrDefault(emptyMap())
+            if (route.isEmpty()) route = runCatching { Ntes.client.fullRoute(trainNo, startDate, keep = true) }.getOrDefault(emptyMap())
             if (route.isNotEmpty() && extraNames.isEmpty()) fillNames()
-            val st = Ntes.client.liveStatus(trainNo, startDate)
+            val st = Ntes.client.liveStatus(trainNo, startDate, keep = true)
+            // A saved copy never replaces a newer live one already on screen.
+            if (st.savedAt > 0 && status?.savedAt == 0L) return
             status = st
             if (trainName.isEmpty()) trainName = st.trainName
-            updatedAt = System.currentTimeMillis()
+            updatedAt = if (st.savedAt > 0) st.savedAt else System.currentTimeMillis()
             error = null
+            if (st.savedAt > 0) return
             if (tracking) postTracking(st)
             com.livechart.app.work.LiveWidget.pushStatus(getApplication(), st)
         } catch (e: Exception) {
@@ -223,6 +226,9 @@ class BoardViewModel : ViewModel() {
         private set
     var loadedAt by mutableStateOf(0L)
         private set
+    /** When the board on screen was saved on the phone; 0 = live from NTES. */
+    var savedAt by mutableStateOf(0L)
+        private set
 
     fun open(code: String, name: String, h: Int? = null, to: Pair<String, String>? = null) {
         val same = code == station
@@ -248,12 +254,13 @@ class BoardViewModel : ViewModel() {
             loading = true
             error = null
             try {
-                val (name, list) = Ntes.client.trainsAtStation(station, 8, toStation?.first)
-                if (name.isNotBlank()) stationName = name
+                val board = Ntes.client.board(station, 8, toStation?.first, keep = true)
+                if (board.stationName.isNotBlank()) stationName = board.stationName
                 val now = TimeUtil.nowIst()
-                items = list.map { com.livechart.app.data.BoardTiming.item(it, now) }
+                items = board.trains.map { com.livechart.app.data.BoardTiming.item(it, now) }
                     .distinctBy { it.train.number + "|" + it.train.startDate }
-                loadedAt = System.currentTimeMillis()
+                savedAt = board.savedAt
+                loadedAt = if (board.savedAt > 0) board.savedAt else System.currentTimeMillis()
             } catch (e: Exception) {
                 error = msg(e)
                 items = emptyList()

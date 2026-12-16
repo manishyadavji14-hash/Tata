@@ -54,7 +54,7 @@ enum class TopStyle { Gradient, Dark, Surface, Background }
 fun topStyle(nav: MainViewModel, chart: AppViewModel): TopStyle = when (nav.stack.lastOrNull()) {
     is Route.Map -> TopStyle.Dark
     is Route.Chart -> if (chart.loading && (chart.result == null || !chart.showPartial)) TopStyle.Background else TopStyle.Gradient
-    is Route.Between, is Route.Board, is Route.SeatsAll -> TopStyle.Gradient
+    is Route.Between, is Route.Board, is Route.SeatsAll, is Route.SavedCharts -> TopStyle.Gradient
     null -> when (nav.tab) {
         Tab.Home -> TopStyle.Gradient
         // Journey options has a gradient header; the search form and the loading screen do not.
@@ -85,6 +85,7 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
                 is Route.Assistant -> AssistantScreen(nav, chart)
                 is Route.Map -> MapScreen(nav, chart, top)
                 is Route.Chart -> ChartRoute(nav, chart)
+                is Route.SavedCharts -> SavedChartsScreen(nav, chart)
                 null -> Tabs(nav, chart)
             }
             ScanBanner(nav, chart, allTrains, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 88.dp))
@@ -137,10 +138,10 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
                             onClose = { chart.cancelLoad(); chart.clearResult() },
                         )
                     } else if (r == null && chart.opening) OpeningChart()
-                    else if (r == null) SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
+                    else if (r == null) SearchScreen(chart, onSavedCharts = { nav.open(Route.SavedCharts) }) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
                     else ResultScreen(chart, r, onAsk = { nav.open(Route.Assistant) }, onLive = {
                         nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString()))
-                    })
+                    }, watches = nav.watches)
                 }
                 Tab.Pnr -> PnrTab(nav, chart)
                 Tab.Trips -> TripsTab(nav, chart)
@@ -214,11 +215,12 @@ private fun ChartRoute(nav: MainViewModel, chart: AppViewModel) {
             onAsk = { nav.open(Route.Assistant) },
             onLive = { nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString())) },
             onBack = { if (chart.loading && r.scanning) chart.showPartial = false else nav.back() },
+            watches = nav.watches,
         )
         else -> Column(Modifier.fillMaxSize()) {
             GradientTopBar(t("Vacant seats"), chart.trainNo.ifEmpty { null }, onBack = { nav.back() })
             if (chart.scheduleLoading || chart.opening) OpeningChart()
-            else SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
+            else SearchScreen(chart, onSavedCharts = { nav.open(Route.SavedCharts) }) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
         }
     }
 }

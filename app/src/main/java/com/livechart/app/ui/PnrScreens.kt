@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +91,8 @@ fun PnrTab(nav: MainViewModel, chart: AppViewModel) {
     LaunchedEffect(Unit) { if (vm.captcha == null) vm.loadCaptcha() }
     val chartLbl = t("Chart")
     LaunchedEffect(nav.pendingPnr) {
-        nav.pendingPnr?.let { vm.pnr = it; nav.pendingPnr = null }
+        // From Trips or a "Chart is out" notification: the number filled in and a fresh picture to answer.
+        nav.pendingPnr?.let { vm.pnr = it; nav.pendingPnr = null; vm.loadCaptcha() }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(t("PNR status"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -186,7 +188,12 @@ private fun PnrResultCard(r: PnrStatus, nav: MainViewModel, chart: AppViewModel,
                 OutlinedButton(onClick = { nav.open(Route.Live(r.trainNo)) }) { Text(t("Live status")) }
                 OutlinedButton(onClick = onShare) { Text(t("Share")) }
             }
-            if (r.passengers.any { !it.current.startsWith("CNF") }) {
+            if (r.chartPrepared && r.passengers.any { com.livechart.app.work.BackgroundWorker.waiting(it.current) }) {
+                StillWaitingCard(r) {
+                    chart.prefill(r.trainNo, r.boarding, r.upto, parsePnrDate(r.journeyDate), r.cls, autoSearch = true)
+                    nav.goTab(Tab.Seats)
+                }
+            } else if (r.passengers.any { !it.current.startsWith("CNF") }) {
                 Text(
                     t("RAC or waiting list? After the chart is prepared, use Find vacant seats to see empty berths you can ask the TTE for."),
                     style = MaterialTheme.typography.bodySmall,
@@ -227,6 +234,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
             Spacer(Modifier.height(12.dp))
             DashedAction(t("Add PNR to track status"), Icons.Default.Add, { nav.goTab(Tab.Pnr) })
         }
+        WatchesSection(nav, chart)
         // My routes
         SectionCard {
             CardTitle("📍", t("My routes"), if (nav.routes.isEmpty()) t("Tap \"Save as my route\" on a journey path to keep it here.") else null)
@@ -302,4 +310,42 @@ private fun CardTitle(emoji: String, title: String, sub: String?) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     }
     if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+}
+
+
+/**
+ * The chart is out and the ticket is still RAC or waitlisted: vacant berths in the ticket's class on the passenger's
+ * stretch, counted from the chart saved on the phone when there is one, with one tap to see them.
+ */
+@Composable
+private fun StillWaitingCard(r: PnrStatus, onSeats: () -> Unit) {
+    val ctx = LocalContext.current
+    val cls = r.cls.trim().uppercase()
+    val counts by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, r.pnr, r.chartStatus) {
+        value = runCatching {
+            val date = parsePnrDate(r.journeyDate) ?: return@runCatching null
+            val saved = ChartCache.get(ctx, r.trainNo, date, r.boarding) ?: return@runCatching null
+            if (saved.classes != null && cls !in saved.classes) return@runCatching null
+            val s = com.livechart.app.data.IrctcClient(ctx).schedule(r.trainNo)
+            val b = s.stations.indexOfFirst { it.code == r.boarding }
+            val d = s.stations.indexOfFirst { it.code == r.upto }
+            if (b < 0 || d <= b) return@runCatching null
+            val hits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { hitsOf(saved.read, s, b, d) }.filter { it.cls == cls }
+            hits.size to hits.count { it.whole }
+        }.getOrNull()
+    }
+    Surface(color = soft(Brand.green, 0.10f), shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Brand.green.copy(alpha = 0.35f))) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(t("Chart is out and your ticket is still RAC or waitlisted"), fontWeight = FontWeight.Bold)
+            val c = counts
+            Text(
+                if (c != null) t("{0} berths free in {1} on your stretch ({2} the whole way). Show them to the TTE.").withArgs("${c.first}", cls, "${c.second}")
+                else t("See the vacant berths in {0} on your stretch and ask the TTE for one.").withArgs(cls),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onSeats, colors = solidButton(Brand.green), modifier = Modifier.fillMaxWidth()) {
+                Text(t("Show vacant seats in {0}").withArgs(cls), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }

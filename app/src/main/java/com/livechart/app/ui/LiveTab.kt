@@ -84,6 +84,8 @@ data class RecentLive(
     val next: String?,
     val updatedMin: Long?,
     val running: Boolean,
+    /** When this was saved on the phone (shown without internet); 0 = live. */
+    val savedAt: Long = 0L,
 )
 
 /** Live status of the recently viewed trains, refreshed at most every 2 minutes per train. */
@@ -110,9 +112,15 @@ class RecentLiveViewModel : ViewModel() {
     }
 
     private suspend fun summary(no: String): RecentLive? {
-        val (_, list) = Ntes.client.instances(no)
+        val (_, list) = Ntes.client.instances(no, keep = true)
         val run = list.firstOrNull { it.status == 1 } ?: list.firstOrNull { it.status != 0 } ?: list.firstOrNull() ?: return null
-        val s = Ntes.client.liveStatus(no, run.startDate)
+        return liveSummary(Ntes.client.liveStatus(no, run.startDate, keep = true))
+    }
+}
+
+/** Headline, delay, platform and next station of a live status, for cards. */
+internal fun liveSummary(s: com.livechart.app.data.LiveStatus): RecentLive? {
+    run {
         if (s.stops.isEmpty()) return null
         val e = LivePosition.estimate(s)
         val p = e.position
@@ -133,6 +141,7 @@ class RecentLiveViewModel : ViewModel() {
             routeText = routeText, delayMin = s.delayMin.toIntOrNull(), headline = headline, platform = pf,
             next = next?.let { nm(it.code, it.name) }, updatedMin = e.reportAgeMin,
             running = !s.reachedDestination && p != null && !p.notStarted,
+            savedAt = s.savedAt,
         )
     }
 }
@@ -313,7 +322,7 @@ private fun TrackedTrainCard(r: RecentSearch, x: RecentLive?, loading: Boolean, 
                         x.platform.takeIf { it.isNotEmpty() }?.let { "${t("Platform")} $it" },
                         if (x.running) "${t("Delay")}: ${d ?: 0} ${t("min")}" else null,
                         x.next?.takeIf { x.running && (x.platform.isEmpty()) }?.let { "${t("Next")}: $it" },
-                        x.updatedMin?.let { t("Updated {0}m ago").withArgs("$it") },
+                        if (x.savedAt > 0) t("Offline · saved {0}").withArgs(clock(x.savedAt)) else x.updatedMin?.let { t("Updated {0}m ago").withArgs("$it") },
                     )
                     Text(bits.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     ViewLive()

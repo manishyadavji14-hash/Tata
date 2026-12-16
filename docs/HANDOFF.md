@@ -1,8 +1,8 @@
 # Livechart: handoff notes
 
-Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and the six features the user approved next.
+Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.5.0** (versionCode 19), commit `0557a34`, 7 Dec 2026.
+Latest release: **4.6.0** (versionCode 20), 16 Dec 2026. It built the six features that were approved after 4.5.0 (see "Built in 4.6" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -102,6 +102,11 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 | Background and alarms | `work/BackgroundWorker.kt`, `work/AlarmService.kt` (foreground service, types `location|dataSync`), `work/AlarmRingActivity.kt`, `work/Notifier.kt` (`show`, `showOngoing`, `cancel`, `CHANNEL_ALERTS`), `work/LiveWidget.kt`, `ui/AlarmsScreen.kt` |
 | Assistant | `ui/Assistant.kt`, `ui/AssistantBrain.kt`, `ui/AiSettings.kt`, `data/LocalLlm.kt`, `data/CloudLlm.kt`, `data/AiMemory.kt` |
 | Data | `data/IrctcClient.kt`, `data/WebBridge.kt`, `data/NtesClient.kt`, `data/StationDb.kt` (offline station search by code or name, `nearest`, `MAJOR`), `data/LocalStore.kt`, `data/HistoryStore.kt`, `data/TrainAlerts.kt`, `data/ChartWindow.kt`, `data/PassingTimes.kt`, `data/GpsTrack.kt`, `data/Models.kt`, `data/TimeUtil.kt`, `data/AppState.kt` |
+| Background chart reads (4.6) | `work/ChartReader.kt` (`ensure`: saved-first read for the worker, `matching`, `summary`, `berthLines`, `chartKey`) |
+| Seat watch (4.6) | `data/LocalStore.kt` (`SeatWatch`, `watches`, `upsertWatch`), `ui/SeatWatchUi.kt` (`SeatWatchDialog`, `WatchCard`, `WatchesSection`), `AppViewModel.addWatch`, `BackgroundWorker.checkWatches` |
+| Next journey (4.6) | `ui/NextJourney.kt` (`NextJourneyViewModel`, `NextJourneyCard`), `ui/LiveTab.kt` (`liveSummary`) |
+| Coach guide (4.6) | `ui/CoachGuide.kt` (`coachSpot`, `CoachGuideLine`, `CoachGuideCard`, `MiniRake`), `AppViewModel.liveStops` |
+| Offline (4.6) | `data/Net.kt` (`Net.online`), `NtesClient.callKept` (saved NTES replies), `ui/OfflineUi.kt` (`OfflineBanner`, `SavedChartsEntry`, `SavedChartsScreen`), `ChartCache.all`, `ChartCheck.Offline` |
 | Strings | `ui/Lang.kt` |
 
 ## Data sources
@@ -125,7 +130,9 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 | Journeys, trips, routes, alarms, favourites, searches, settings | prefs `livechart_store` (`LocalStore`) | until removed; only the last 12 journeys |
 | Chart snapshots (what changed between refreshes) | `filesDir/chart_history` (`HistoryStore`) | |
 | Comfort choice | prefs `comfort` (`ComfortPrefs.load`, `update`) | until changed |
-| Live status, station boards | not saved | |
+| Live status, station boards, train instances, full routes (NTES) | `filesDir/ntes/<md5 of query>.json` (`NtesClient.callKept`) | 3 days, at most 150 files |
+| Seat watches | prefs `livechart_store`, key `watches` | until removed; at most 20 |
+| One-off flags (PNR follow-up sent) | prefs `livechart_store`, keys `flag:pnrchart:<pnr>|<date>` | |
 
 ## Decisions to keep
 
@@ -134,7 +141,11 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 - **Comfort classes** limit which coaches the all-trains check reads, to make it faster. A single-train check reads every class. A saved chart with only some classes shows "Read all classes".
 - **Navigation.** Open one train's chart from a list or from live status with `chart.prefill(train, from, to, date, cls, autoSearch = true)` and then `nav.open(Route.Chart)`, so Back returns there. `nav.goTab(Tab.Seats)` clears the back stack; notifications and the PNR result use it.
 - **Map.** Data loads 2 s after the fingers lift (it lagged while panning). Markers are coloured by train type with a delay dot.
-- **Background scanning inside WorkManager was left out so far**, because `WebBridge` needs a WebView. Feature 1 below takes this on.
+- **Background chart reads (4.6).** The worker reads charts with `ChartReader.ensure`, which uses the saved chart when it is still the newest, reads only missing classes when it is the same chart, and otherwise reads and saves the new chart. The worker has an 8-minute budget and each read at most 5 minutes (`BUDGET_MS`, `ONE_READ_MS`). No `setForeground`. If a read fails, the plain notification is sent. Whether `WebBridge` works from the worker has still not been seen on a phone.
+- **Seat watch.** A watch created from a chart on screen counts the berths that already match as reported, so only berths that free up in a later chart are notified. A watch created from the search form (chart not out) reports everything in the first chart. The worker skips a watch when `chartKey` (chart times + charting station) is unchanged, so a run costs one `composition` request per watch. `BackgroundWorker.runNow` runs the worker once soon after a watch is set.
+- **PNR follow-up.** No captcha solver (the user was told). The worker only notifies once per PNR and date (`flag:pnrchart:…`), and reads the ticket's class so the notification gives a count. The PNR screen shows `StillWaitingCard` when the chart is prepared and a passenger is still RAC or WL.
+- **Offline.** Screens check `Net.online` first. NTES live status, instances, full route and station boards go through `callKept` (only from the live screen, the recent-train cards, the next-journey card and the station board; the map, alarms and widget still use live data only). A saved reply carries `savedAt`, and screens show `OfflineBanner` ("Offline · saved 10:42 AM"). `IrctcClient.schedule` returns the saved route at once when offline. A saved chart opened offline shows `ChartCheck.Offline`; Rescan offline shows an error at once instead of retrying.
+- **Coach guide.** Order of sources: NTES coach order at that station (turned round if the engine is listed last), then IRCTC `positionFromEngine`, then class order marked as a guess. Position counts vehicles behind the engine (SLR and GEN count). The platform is the NTES platform at that stop.
 
 ## Pitfalls
 
@@ -144,53 +155,16 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 - `IrctcClient` switches to `WebBridge` for good (for that client object) after the first blocked or failed call. Offline, a request takes a while to fail (4 attempts plus the WebView), so check the network first when there is a saved copy to show.
 - Only touch `dist/livechart.apk` when shipping a release.
 
-## Backlog: the six approved features
+## Built in 4.6
 
-The user approved these after 4.5.0. None is built yet. How they look is the agent's call (rule 5).
+1. **Chart read for "Alert me" journeys.** When the chart is out, the worker reads it (comfort classes only, if chosen), saves it and the notification says what is free, e.g. "Your comfort: 5 free on your stretch · 4 the whole way · 3 lower · 3A 4, SL 1" plus the first three berths. Opening it shows the saved chart at once.
+2. **Seat watch.** "Seat watch" card on the chart's Overview tab and a button on the Seats search form. The dialog uses `ComfortPicker` (classes, berth positions, whole way only). Watches are listed in Trips with pause and remove, and stop when the train leaves the boarding station.
+3. **My next journey card** at the top of Home's lower section (above Chart coming up): when it leaves, live headline and delay, platform and expected time at the boarding station, chart status with seat counts from the saved chart, PNR and status, the passenger's coach from a confirmed PNR, and buttons Live status, Seats, Coach.
+4. **PNR follow-up.** Notification "Chart is out, check your PNR" for saved trips whose last status is RAC or WL; tapping opens the PNR tab with the number filled in and a fresh captcha (`open=pnr`). If still RAC or WL, the result shows the free berths in that class with one tap to see them.
+5. **Coach position guide.** "B2 · 5th from the engine · Platform 3 at CNB" on the berth sheet (with a small train strip and the warning) and under every seat in Paths (platform at the station where that seat starts).
+6. **Offline view.** Saved charts list (Home card and Seats search form), saved live status, recent-train cards and station boards, each marked "Offline · saved <time>".
 
-### 1. Read the chart automatically for "Alert me" journeys
-
-What the user gets: when the chart comes out, the notification already says what is free (for example "15 free, 3 lower"), and opening it shows the seats at once.
-
-- Today, step 1 of `BackgroundWorker.doWork` checks journeys with `alert && !alerted`, from 10 h before the train leaves its source station until 36 h after. A successful `irctc.composition(trainNo, date, from)` means the chart is out, and it posts "Chart prepared" with extras `open=chart` plus train, from, to and date.
-- To build: when the chart is out, read it with `ChartEngine.read(...)` for the journey's stretch and save it with `ChartCache.put(...)`. `AppViewModel.fetch` already shows a saved chart first, so opening becomes instant. Count with `hitsOf(read, schedule, b, d)` filtered by the comfort choice (`allowsClass`, `allowsBerth`, `wholeOnly`) and put the counts in the notification. The worker may run in a fresh process, so get the choice with `ComfortPrefs.load(ctx)` rather than `ComfortPrefs.current`.
-- Limits: a worker is stopped after 10 minutes, so read only the classes that matter (the comfort classes, if set). Android 12+ restricts starting a foreground service from the background, so don't rely on `setForeground`. `WebBridge` needs the main thread; the worker already calls `composition()`, so this path may already run in the background, but it has never been seen working there. If the read fails, keep today's plain "Chart prepared" notification.
-
-### 2. Seat watch
-
-What the user gets: "Tell me when a 3A lower berth is free on my stretch."
-
-- `ComfortPref` already models it: classes, berth positions (`BerthKind`) and whole way only. `ComfortCard` is the editor.
-- To build: a watch list in `LocalStore` (train, date, from, to, `ComfortPref`, berths already reported, active). In `BackgroundWorker`, for each active watch, one `composition` call. When it is a newer chart than the saved one (`ChartCache.sameChart`), read it, save it and notify about matching berths that were not reported before. Stop when the train has left the boarding station.
-- A chart only changes at chart 1, chart 2 and at later charting stations (`nextRemote`), so a run costs one small request per watch.
-
-### 3. "My next journey" card on Home
-
-What the user gets: one card with live position, platform, delay, chart status and seats for the next trip.
-
-- Sources: `store.journeys()` (`RecentJourney` with `date`, `departure`, `srcDepartureMs`, `alert`), `store.trips()` (`SavedTrip` with PNR, class, `lastStatus`), `RecentLiveViewModel` in `LiveTab.kt` (headline, delay, platform, next station), `ChartWindow` (chart expected, ready or departed), `ChartCache.get(...)` with `hitsOf` for seat counts.
-- Place it above `ChartComingCard` in `HomeScreen.kt`. Buttons: Live status, Seats (`Route.Chart`), Coach position.
-
-### 4. PNR follow-up after the chart
-
-What the user gets: after the chart is prepared, the PNR is checked again, and if it is still RAC or waitlisted, one tap shows vacant seats in that train and class.
-
-- Constraint: the PNR site needs the captcha answer (`PnrClient.captcha()`), so a fully automatic check would have to get past the captcha. Don't build a captcha solver. Tell the user this when presenting the feature.
-- To build: when the chart is out for a saved trip whose `lastStatus` is RAC or WL, notify "Chart is out, check your PNR". Tapping it opens the PNR screen with the number filled in and the captcha loaded (Trips already does this with `nav.pendingPnr = pnr; nav.goTab(Tab.Pnr)`; add an `open=pnr` case to `MainActivity.handle`). If the PNR is still RAC or WL, offer vacant seats for that train, class, date and stretch. The PNR result's "Find vacant seats" button already fills everything in with `chart.prefill(...)`.
-
-### 5. Coach position guide
-
-What the user gets: "B2 · 7th from the engine · platform 3 at CNB" next to the seat.
-
-- Sources: IRCTC `Coach.positionFromEngine` (can be 0 for some trains; `JourneyScreen.kt` falls back to class order and warns), NTES per-stop `coachPosition`, `coachClasses` and `platform` (`rakeFrom(...)` and `CoachLayoutDialog` in `CoachLayout.kt`, used from `LiveScreens.kt`).
-- To build: show the line on berth cards and in seat plans, with a small rake strip (`TrainRake`) that highlights the coach. Use the boarding station's stop for the platform. Keep the existing warning that positions can differ at the station.
-
-### 6. Offline view
-
-What the user gets: saved charts, the last live status and timetables open without internet, each marked with the time it was saved.
-
-- Charts and schedules are already saved (table above), but there is no list to open them from, and live status and station boards are not saved at all.
-- To build: save the last live status per train and the last board per station. When there is no network, or a request fails, show the saved copy with a line such as "Offline · saved 10:42 AM" (`clock(ms)` in `ChartCache.kt`). Add a list of saved charts to open without typing anything. Check the network first (see Pitfalls) so offline screens don't wait for retries.
+Checked with temporary JVM tests on sample data: berth counts and the notification text (English and Hindi), comfort filtering, RAC/WL detection, coach from a PNR status, and coach position from NTES strings (engine first, engine last, IRCTC positions, guess). Not checked (needs the phone on an Indian network): the worker reading charts in the background, notifications, the next-journey card with real NTES data, and offline behaviour.
 
 ## Release history
 
@@ -201,4 +175,5 @@ What the user gets: saved charts, the last live status and timetables open witho
 | 4.2.0 | 16 | `fb54d5c6…` | 29,881,104 | `d4a3665` |
 | 4.3.0 | 17 | `a2c2bcaf…` | 29,930,252 | `37baffd` |
 | 4.4.0 | 18 | `6a96876b…` | 29,946,636 | `4a57aa6` |
-| **4.5.0** | 19 | `21c22e35a486d98d1cd8e74049e98a2d534427c522623d3a82903d126378a7e0` | 29,979,536 | `0557a34` |
+| 4.5.0 | 19 | `21c22e35…` | 29,979,536 | `0557a34` |
+| **4.6.0** | 20 | `90cd41073f6cd406871d299109f5b9326bba187f9df8f71f9d4af132b7d8e007` | 30,028,688 | see `git log` |

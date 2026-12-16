@@ -260,6 +260,7 @@ fun BerthDetailSheet(
     chart: CoachBerth?,
     onLayout: () -> Unit,
     onDismiss: () -> Unit,
+    guide: CoachSpot? = null,
 ) {
     val ctx = LocalContext.current
     val mine = r.vacancies.filter { it.cls == ref.cls && it.coach == ref.coach && it.berthNo == ref.berthNo }
@@ -281,6 +282,7 @@ fun BerthDetailSheet(
                 }
                 Pill(stateLabel(state), stateColor(state))
             }
+            if (guide != null) CoachGuideCard(guide)
 
             // Hop-by-hop status on the passenger's stretch.
             Text(t("On your journey"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

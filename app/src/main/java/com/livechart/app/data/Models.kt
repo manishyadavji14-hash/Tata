@@ -102,4 +102,7 @@ data class IrcTrain(
 /** Fare and the first available day's status for one class, from IRCTC. */
 data class FareInfo(val totalFare: String, val status: String, val date: String)
 
-class IrctcException(message: String) : Exception(message)
+open class IrctcException(message: String) : Exception(message)
+
+/** No answer at all (no internet, timeouts): a saved copy may be shown instead. */
+class NetworkException(message: String) : IrctcException(message)

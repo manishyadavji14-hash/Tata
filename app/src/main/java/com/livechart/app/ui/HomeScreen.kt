@@ -188,9 +188,15 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 }
             }
 
+            // The next trip: live position, platform, chart and seats in one card.
+            NextJourneyCard(nav, chart)
+
             // Chart coming up
             val upcoming = nav.journeys.filter { it.srcDepartureMs == 0L || System.currentTimeMillis() < it.srcDepartureMs + 30 * 3600_000L }
             if (upcoming.isNotEmpty()) ChartComingCard(upcoming.take(5), nav, chart)
+
+            // Charts kept on the phone open without internet.
+            SavedChartsEntry(nav)
 
             // Recently viewed trains, one tap back to their live status
             if (recentTrains.isNotEmpty()) {

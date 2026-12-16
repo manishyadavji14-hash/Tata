@@ -59,7 +59,7 @@ data class SavedChart(
 }
 
 /** What the check for a newer chart found, for the line under the chart status. */
-enum class ChartCheck { None, Checking, NoNewer, Final, NewerLoading, CheckFailed, NewerFailed }
+enum class ChartCheck { None, Checking, NoNewer, Final, NewerLoading, CheckFailed, NewerFailed, Offline }
 
 /** Where the chart on screen came from: read just now, or saved on the phone earlier. */
 data class ChartSource(val readAt: Long, val saved: Boolean, val check: ChartCheck, val checkedAt: Long, val classes: Set<String>?)
@@ -104,6 +104,18 @@ object ChartCache {
             }
         }
     }
+
+    /** Every chart saved on the phone (kept two days back), newest journey first. */
+    suspend fun all(ctx: Context): List<SavedChart> = withContext(Dispatchers.IO) {
+        val files = dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.toList().orEmpty()
+        files.mapNotNull { f ->
+            val k = f.name.removeSuffix(".json")
+            synchronized(mem) { mem[k] } ?: runCatching { decode(JSONObject(f.readText())) }.getOrNull()
+        }.sortedWith(compareByDescending<SavedChart> { it.date }.thenByDescending { it.scannedAt })
+    }
+
+    /** How many charts are saved, without reading them. */
+    fun count(ctx: Context): Int = dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
 
     /** IRCTC confirmed the saved chart is still the newest. */
     suspend fun touch(ctx: Context, s: SavedChart): SavedChart = s.copy(checkedAt = System.currentTimeMillis()).also { put(ctx, it) }

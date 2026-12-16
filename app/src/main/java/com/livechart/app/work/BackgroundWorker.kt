@@ -10,7 +10,12 @@ import com.livechart.app.data.IrctcClient
 import com.livechart.app.data.LocalStore
 import com.livechart.app.data.NtesClient
 import com.livechart.app.data.TimeUtil
+import com.livechart.app.data.ChartWindow
+import com.livechart.app.ui.BerthKind
+import com.livechart.app.ui.ComfortPref
+import com.livechart.app.ui.ComfortPrefs
 import com.livechart.app.ui.Lang
+import com.livechart.app.ui.withArgs
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -18,7 +23,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Runs about every 15 minutes (Android's minimum) and:
- *  1. checks whether the chart is out for journeys with "Alert me" on,
+ *  1. checks whether the chart is out for journeys with "Alert me" on, and reads it so the notification can say what is free,
+ *  1b. checks seat watches (a new chart with matching berths),
+ *  1c. asks the user to check a waitlisted or RAC PNR again once its chart is out,
  *  2. fires station alarms when the train is close to the chosen station,
  *  3. reminds the user an hour before a searched journey departs.
  */
@@ -30,6 +37,33 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val req = PeriodicWorkRequestBuilder<BackgroundWorker>(15, TimeUnit.MINUTES).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, req)
         }
+
+        /** One run soon (for example right after a seat watch is set), without waiting for the next 15-minute slot. */
+        fun runNow(ctx: Context) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<BackgroundWorker>()
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("$NAME-now", androidx.work.ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /** Android stops a worker after 10 minutes; chart reads stop well before that. */
+        private const val BUDGET_MS = 8 * 60_000L
+        private const val ONE_READ_MS = 5 * 60_000L
+
+        /** RAC or a waiting list (GNWL, RLWL, PQWL, TQWL...) in a PNR status. */
+        fun waiting(status: String) = status.uppercase().let { "RAC" in it || "WL" in it }
+    }
+
+    private val started = System.currentTimeMillis()
+    private fun timeLeft() = BUDGET_MS - (System.currentTimeMillis() - started)
+
+    /** A chart read that fits in the time left; null when it failed or there was no time. */
+    private suspend fun <T> timed(block: suspend () -> T): T? {
+        val left = minOf(ONE_READ_MS, timeLeft())
+        if (left < 30_000) return null
+        return kotlinx.coroutines.withTimeoutOrNull(left) {
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        }
     }
 
     override suspend fun doWork(): Result {
@@ -40,27 +74,46 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         fun t(s: String) = Lang.t(hi, s)
         val now = System.currentTimeMillis()
 
-        // 1) Chart alerts
+        val irctc by lazy { IrctcClient(applicationContext) }
+        // The worker may run in a fresh process: read the comfort choice from the phone, not from memory.
+        val comfort = ComfortPrefs.load(applicationContext)
+
+        // 1) Chart alerts. When the chart is out it is read at once (only the comfort classes, if chosen) and saved,
+        //    so the notification says what is free and opening it shows the seats without waiting.
         val journeys = store.journeys()
         if (journeys.any { it.alert && !it.alerted }) {
-            val irctc = IrctcClient(applicationContext)
             val updated = journeys.map { j ->
                 val windowOpen = j.srcDepartureMs == 0L || now >= j.srcDepartureMs - 10 * 3600_000L
                 val notGone = j.srcDepartureMs == 0L || now <= j.srcDepartureMs + 36 * 3600_000L
                 if (!j.alert || j.alerted || !windowOpen || !notGone) return@map j
-                val ready = runCatching { irctc.composition(j.trainNo, j.date, j.from) }.isSuccess
-                if (ready) {
-                    Notifier.show(
-                        applicationContext, j.key.hashCode(), Notifier.CHANNEL_ALERTS,
-                        t("Chart prepared") + ": ${j.trainNo} ${j.from} → ${j.to}",
-                        t("Tap to find vacant berths for your journey."),
-                        mapOf("open" to "chart", "trainNo" to j.trainNo, "from" to j.from, "to" to j.to, "date" to j.date),
-                    )
-                    j.copy(alerted = true)
-                } else j
+                val comp = runCatching { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: return@map j
+                val date = runCatching { LocalDate.parse(j.date) }.getOrNull()
+                val out = if (date == null) null else timed {
+                    ChartReader.ensure(applicationContext, irctc, j.trainNo, date, j.from, j.to, comfort.classes.takeIf { it.isNotEmpty() }, comp)
+                }
+                val text = if (out?.saved == null) t("Tap to find vacant berths for your journey.") else {
+                    val shown = ChartReader.matching(out.hits, comfort)
+                    val head = if (comfort.isDefault) "" else t("Your comfort") + ": "
+                    head + ChartReader.summary(shown, hi) + (if (shown.isNotEmpty()) "\n" + ChartReader.berthLines(shown, 3, hi) else "") +
+                        "\n" + t("Tap to see the seats.")
+                }
+                Notifier.show(
+                    applicationContext, j.key.hashCode(), Notifier.CHANNEL_ALERTS,
+                    t("Chart prepared") + ": ${j.trainNo} ${j.from} → ${j.to}", text,
+                    mapOf("open" to "chart", "trainNo" to j.trainNo, "from" to j.from, "to" to j.to, "date" to j.date),
+                )
+                j.copy(alerted = true)
             }
-            store.saveJourneys(updated)
+            // Reading charts takes a while: mark only these journeys, so changes made in the app meanwhile are kept.
+            val done = updated.filter { it.alerted }.map { it.key }.toSet()
+            store.saveJourneys(store.journeys().map { if (it.key in done && it.alert) it.copy(alerted = true) else it })
         }
+
+        // 1b) Seat watches.
+        runCatching { checkWatches(store, irctc, hi) }
+
+        // 1c) PNR follow-up after the chart.
+        runCatching { checkPnrs(store, irctc, hi) }
 
         // 2) Station alarms run in AlarmService (works with the screen off); make sure it is running.
         AlarmService.sync(applicationContext)
@@ -92,6 +145,84 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(updated)
         }
         return Result.success()
+    }
+
+    /**
+     * Each active watch costs one small request (is a chart out, and is it new?). Only a chart not looked at before
+     * is read, and only berths not reported before are notified. A watch ends when the train leaves the boarding station.
+     */
+    private suspend fun checkWatches(store: LocalStore, irctc: IrctcClient, hi: Boolean) {
+        fun t(x: String) = Lang.t(hi, x)
+        for (w in store.watches().filter { it.active }) {
+            if (timeLeft() < 30_000) break
+            val date = runCatching { LocalDate.parse(w.date) }.getOrNull() ?: continue
+            val s = runCatching { irctc.schedule(w.trainNo) }.getOrNull() ?: continue
+            val b = s.stations.indexOfFirst { it.code == w.from }
+            if (b < 0) continue
+            val win = ChartWindow.of(s, b, date)
+            if (win.state == ChartWindow.State.Departed) {
+                store.updateWatch(w.id) { it.copy(active = false, note = "left") }
+                continue
+            }
+            if (win.state == ChartWindow.State.NotYet) continue
+            val comp = runCatching { irctc.composition(w.trainNo, w.date, w.from) }.getOrNull() ?: continue
+            val key = ChartReader.chartKey(comp)
+            if (key == w.chartKey) {
+                store.updateWatch(w.id) { it.copy(checkedAt = System.currentTimeMillis()) }
+                continue
+            }
+            val pref = ComfortPref(w.classes, w.berths.mapNotNull { n -> BerthKind.entries.firstOrNull { it.name == n } }.toSet(), w.wholeOnly)
+            val out = timed { ChartReader.ensure(applicationContext, irctc, w.trainNo, date, w.from, w.to, w.classes.takeIf { it.isNotEmpty() }, comp) } ?: continue
+            val match = ChartReader.matching(out.hits, pref)
+            val keys = match.map { "${it.cls}|${it.coach}|${it.no}" }
+            val fresh = match.filter { "${it.cls}|${it.coach}|${it.no}" !in w.reported }
+            if (fresh.isNotEmpty()) {
+                Notifier.show(
+                    applicationContext, ("watch" + w.id).hashCode(), Notifier.CHANNEL_ALERTS,
+                    t("Seat watch") + ": " + t("{0} new berths free").withArgs("${fresh.size}") + " · ${w.trainNo} ${w.from} → ${w.to}",
+                    ChartReader.berthLines(fresh, 5, hi) + "\n" + t("Tap to see the seats."),
+                    mapOf("open" to "chart", "trainNo" to w.trainNo, "from" to w.from, "to" to w.to, "date" to w.date),
+                )
+            }
+            store.updateWatch(w.id) {
+                it.copy(reported = it.reported + keys, chartKey = key, found = match.size, checkedAt = System.currentTimeMillis(), note = "")
+            }
+        }
+    }
+
+    /**
+     * Saved PNRs whose last status was RAC or waitlisted: once the chart is out, a notification asks the user to check
+     * the PNR again (the PNR site needs the captcha answer, so the app cannot check it by itself). The chart of the
+     * ticket's class is read too, so the notification can say how many berths are free.
+     */
+    private suspend fun checkPnrs(store: LocalStore, irctc: IrctcClient, hi: Boolean) {
+        fun t(x: String) = Lang.t(hi, x)
+        for (tr in store.trips()) {
+            if (timeLeft() < 30_000) break
+            if (!waiting(tr.lastStatus) || tr.trainNo.isBlank() || tr.from.isBlank()) continue
+            val date = com.livechart.app.ui.parsePnrDate(tr.date) ?: continue
+            val flag = "pnrchart:${tr.pnr}|$date"
+            if (store.flag(flag)) continue
+            val s = runCatching { irctc.schedule(tr.trainNo) }.getOrNull() ?: continue
+            val b = s.stations.indexOfFirst { it.code == tr.from }
+            if (b < 0) continue
+            val win = ChartWindow.of(s, b, date)
+            if (win.state != ChartWindow.State.Ready) continue
+            val comp = runCatching { irctc.composition(tr.trainNo, date.toString(), tr.from) }.getOrNull() ?: continue
+            val cls = tr.cls.trim().uppercase()
+            val out = if (cls.isEmpty() || tr.to.isBlank()) null else timed {
+                ChartReader.ensure(applicationContext, irctc, tr.trainNo, date, tr.from, tr.to, setOf(cls), comp)
+            }
+            val free = out?.saved?.let { out.hits.filter { h -> h.cls == cls } }
+            val text = t("Last status: {0}. Tap to check your PNR again.").withArgs(tr.lastStatus) +
+                (free?.let { "\n" + t("{0} berths free in {1} on your stretch ({2} the whole way).").withArgs("${it.size}", cls, "${it.count { h -> h.whole }}") } ?: "")
+            Notifier.show(
+                applicationContext, ("pnr" + tr.pnr).hashCode(), Notifier.CHANNEL_ALERTS,
+                t("Chart is out, check your PNR") + " · ${tr.pnr}", text,
+                mapOf("open" to "pnr", "pnr" to tr.pnr, "trainNo" to tr.trainNo),
+            )
+            store.setFlag(flag)
+        }
     }
 
     private suspend fun checkAlerts(store: LocalStore, hi: Boolean) {

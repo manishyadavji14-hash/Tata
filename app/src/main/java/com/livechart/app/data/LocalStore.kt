@@ -67,6 +67,35 @@ data class StationAlarm(
 
 data class RecentSearch(val kind: String, val title: String, val subtitle: String, val a: String, val b: String)
 
+/**
+ * "Tell me when a 3A lower berth is free on my stretch." Checked in the background: one small IRCTC request per run,
+ * and the chart is read only when a new one is out. Berths already reported are not reported again.
+ */
+data class SeatWatch(
+    val id: Long,
+    val trainNo: String,
+    val trainName: String,
+    /** yyyy-MM-dd at the boarding station. */
+    val date: String,
+    val from: String,
+    val to: String,
+    /** Classes to look in; empty = every class. */
+    val classes: Set<String>,
+    /** Berth positions (BerthKind names); empty = any berth. */
+    val berths: Set<String>,
+    val wholeOnly: Boolean,
+    /** "cls|coach|berth" keys already told to the user. */
+    val reported: Set<String> = emptySet(),
+    val active: Boolean = true,
+    /** The chart last looked at (chart times and charting station), so the same chart is not read twice. */
+    val chartKey: String = "",
+    /** Matching berths in that chart; -1 = not checked yet. */
+    val found: Int = -1,
+    val checkedAt: Long = 0L,
+    /** Why the watch stopped or what the last check said, for the list. */
+    val note: String = "",
+)
+
 /** Small JSON-in-SharedPreferences store. Everything stays on the phone. */
 class LocalStore(context: Context) {
     private val p = context.getSharedPreferences("livechart_store", Context.MODE_PRIVATE)
@@ -163,6 +192,36 @@ class LocalStore(context: Context) {
     fun updateAlarm(id: Long, f: (StationAlarm) -> StationAlarm) = saveAlarms(alarms().map { if (it.id == id) f(it) else it })
 
     fun deleteAlarm(id: Long) = saveAlarms(alarms().filter { it.id != id })
+
+    // ---- seat watches
+    fun watches(): List<SeatWatch> = list("watches").map {
+        fun set(k: String) = it.optJSONArray(k)?.let { a -> (0 until a.length()).map { i -> a.optString(i) }.filter { x -> x.isNotEmpty() }.toSet() } ?: emptySet()
+        SeatWatch(
+            it.optLong("id"), it.s("trainNo"), it.s("trainName"), it.s("date"), it.s("from"), it.s("to"),
+            set("classes"), set("berths"), it.optBoolean("wholeOnly"), set("reported"), it.optBoolean("active", true),
+            it.s("chartKey"), it.optInt("found", -1), it.optLong("checkedAt"), it.s("note"),
+        )
+    }
+
+    fun saveWatches(items: List<SeatWatch>) = save("watches", items.take(20).map {
+        JSONObject().put("id", it.id).put("trainNo", it.trainNo).put("trainName", it.trainName).put("date", it.date)
+            .put("from", it.from).put("to", it.to).put("classes", JSONArray(it.classes.toList())).put("berths", JSONArray(it.berths.toList()))
+            .put("wholeOnly", it.wholeOnly).put("reported", JSONArray(it.reported.toList())).put("active", it.active)
+            .put("chartKey", it.chartKey).put("found", it.found).put("checkedAt", it.checkedAt).put("note", it.note)
+    })
+
+    /** One watch per train, date and stretch: a new one replaces the old. */
+    fun upsertWatch(w: SeatWatch) =
+        saveWatches(listOf(w) + watches().filterNot { it.id == w.id || (it.trainNo == w.trainNo && it.date == w.date && it.from == w.from && it.to == w.to) })
+
+    fun updateWatch(id: Long, f: (SeatWatch) -> SeatWatch) = saveWatches(watches().map { if (it.id == id) f(it) else it })
+
+    fun removeWatch(id: Long) = saveWatches(watches().filter { it.id != id })
+
+    // ---- one-off flags (a notification already sent, and so on)
+    fun flag(key: String): Boolean = p.getBoolean("flag:$key", false)
+
+    fun setFlag(key: String) = p.edit().putBoolean("flag:$key", true).apply()
 
     // ---- generic search history (trains viewed, stations, routes), most recent first
     fun searches(): List<RecentSearch> = list("searches").map { RecentSearch(it.s("kind"), it.s("title"), it.s("subtitle"), it.s("a"), it.s("b")) }
