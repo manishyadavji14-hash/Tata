@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Notifier.createChannels(this)
         com.livechart.app.data.NtesClient.init(applicationContext)
+        com.livechart.app.work.Tatkal.rearm(applicationContext)
         com.livechart.app.work.AlarmService.channels(this)
         Thread { com.livechart.app.data.StationDb.init(applicationContext) }.start()
         com.livechart.app.work.AlarmService.sync(this)

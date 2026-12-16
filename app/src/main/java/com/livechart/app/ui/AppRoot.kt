@@ -54,7 +54,7 @@ enum class TopStyle { Gradient, Dark, Surface, Background }
 fun topStyle(nav: MainViewModel, chart: AppViewModel): TopStyle = when (nav.stack.lastOrNull()) {
     is Route.Map -> TopStyle.Dark
     is Route.Chart -> if (chart.loading && (chart.result == null || !chart.showPartial)) TopStyle.Background else TopStyle.Gradient
-    is Route.Between, is Route.Board, is Route.SeatsAll, is Route.SavedCharts -> TopStyle.Gradient
+    is Route.Between, is Route.Board, is Route.SeatsAll, is Route.SavedCharts, is Route.About, is Route.OneChange -> TopStyle.Gradient
     null -> when (nav.tab) {
         Tab.Home -> TopStyle.Gradient
         // Journey options has a gradient header; the search form and the loading screen do not.
@@ -86,6 +86,8 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
                 is Route.Map -> MapScreen(nav, chart, top)
                 is Route.Chart -> ChartRoute(nav, chart)
                 is Route.SavedCharts -> SavedChartsScreen(nav, chart)
+                is Route.About -> AboutScreen(nav)
+                is Route.OneChange -> OneChangeScreen(nav, chart, top)
                 null -> Tabs(nav, chart)
             }
             ScanBanner(nav, chart, allTrains, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 88.dp))

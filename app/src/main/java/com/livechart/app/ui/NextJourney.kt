@@ -73,6 +73,8 @@ data class NextTrip(
     val pnr: String? = null,
     val cls: String? = null,
     val pnrStatus: String? = null,
+    /** The day the train leaves its first station (for alarms, Tatkal and live status). */
+    val srcDate: LocalDate? = null,
 )
 
 /** Everything the card shows. Fields stay null until loaded. */
@@ -89,6 +91,8 @@ data class NextInfo(
     /** The passenger's coach from the PNR, when confirmed. */
     val coach: CoachSpot? = null,
     val savedAt: Long = 0L,
+    /** How late the train usually is at the boarding station (last 7 runs). */
+    val usual: com.livechart.app.data.DelayStat? = null,
 )
 
 /** Coach of a confirmed PNR status such as "CNF/B2/17/LB" or "B2/17". */
@@ -113,17 +117,20 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
         val list = ArrayList<NextTrip>()
         journeys.forEach { j ->
             val t = trips.firstOrNull { it.trainNo == j.trainNo && parsePnrDate(it.date)?.toString() == j.date }
+            val src = if (j.srcDepartureMs > 0) java.time.Instant.ofEpochMilli(j.srcDepartureMs).atZone(TimeUtil.IST).toLocalDate() else null
             list += NextTrip(j.trainNo, j.trainName, j.from, j.to, j.date, leaves(j.date, j.departure) ?: runCatching { LocalDate.parse(j.date).atTime(23, 59) }.getOrNull(),
-                t?.pnr, t?.cls, t?.lastStatus)
+                t?.pnr, t?.cls, t?.lastStatus, src)
         }
         trips.forEach { tr ->
             val d = parsePnrDate(tr.date)?.toString() ?: return@forEach
             if (list.any { it.trainNo == tr.trainNo && it.date == d }) return@forEach
             // A PNR alone has no departure time: take it from the train's route (saved on the phone).
             val s = runCatching { irctc.schedule(tr.trainNo) }.getOrNull()
-            val dep = s?.stations?.firstOrNull { it.code == tr.from }?.let { it.departure.ifBlank { it.arrival } }
+            val st = s?.stations?.firstOrNull { it.code == tr.from }
+            val dep = st?.let { it.departure.ifBlank { it.arrival } }
+            val src = st?.let { runCatching { LocalDate.parse(d).minusDays((it.day - 1).toLong().coerceAtLeast(0)) }.getOrNull() }
             list += NextTrip(tr.trainNo, tr.trainName, tr.from, tr.to, d, dep?.let { leaves(d, it) } ?: runCatching { LocalDate.parse(d).atTime(23, 59) }.getOrNull(),
-                tr.pnr, tr.cls, tr.lastStatus)
+                tr.pnr, tr.cls, tr.lastStatus, src)
         }
         return list.filter { it.leaves != null && it.leaves.isAfter(now.minusHours(3)) && it.leaves.isBefore(now.plusDays(5)) }.minByOrNull { it.leaves!! }
     }
@@ -145,7 +152,10 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                 val s: Schedule? = runCatching { irctc.schedule(trip.trainNo) }.getOrNull()
                 val b = s?.stations?.indexOfFirst { it.code == trip.from } ?: -1
                 val d = s?.stations?.indexOfFirst { it.code == trip.to } ?: -1
-                if (s != null && b >= 0) x = x.copy(window = ChartWindow.of(s, b, date))
+                if (s != null && b >= 0) x = x.copy(
+                    window = ChartWindow.of(s, b, date),
+                    trip = x.trip.copy(srcDate = x.trip.srcDate ?: date.minusDays((s.stations[b].day - 1).toLong().coerceAtLeast(0))),
+                )
                 // Seats from the chart saved on the phone (a background read for "Alert me" puts it there).
                 val saved = ChartCache.get(getApplication(), trip.trainNo, date, trip.from)
                 if (saved != null && s != null && b >= 0 && d > b) {
@@ -171,6 +181,10 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 info = x
+                // How late it usually is at the boarding station (7 small requests, once a day).
+                runCatching { com.livechart.app.data.DelayStats.get(getApplication(), Ntes.client, trip.trainNo, trip.from) }.getOrNull()?.let {
+                    x = x.copy(usual = it); info = x
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -252,6 +266,11 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                 if (trip.pnr != null) InfoLine("🎫", "PNR ${trip.pnr}" + (trip.pnrStatus?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                     if (trip.pnrStatus?.let { com.livechart.app.work.BackgroundWorker.waiting(it) } == true) Brand.amber else Brand.blue)
                 x.coach?.let { CoachGuideLine(it) }
+                x.usual?.let { u ->
+                    InfoLine("📊", if (u.avgMin <= 5) t("Usually on time at {0} (last {1} runs)").withArgs(trip.from, "${u.runs}")
+                    else t("Usually {0} min late at {1} (last {2} runs, up to {3} min)").withArgs("${u.avgMin}", trip.from, "${u.runs}", "${u.maxMin}"),
+                        if (u.avgMin <= 15) Brand.green else Brand.amber)
+                }
                 if (x.savedAt > 0) Text(t("Offline · saved {0}").withArgs(clock(x.savedAt)), style = MaterialTheme.typography.labelSmall, color = Brand.amber, fontWeight = FontWeight.SemiBold)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -263,6 +282,10 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                         nav.open(Route.Chart)
                     }
                     CardButton(t("Coach"), Icons.Default.ViewWeek, Brand.lavender, Modifier.weight(1f)) { coachDialog = true }
+                }
+                val hi = LocalHindi.current
+                JourneyActions(nav, JourneyRef(trip.trainNo, trip.trainName, trip.from, trip.to, trip.date, trip.srcDate, trip.cls, hasTicket = trip.pnr != null)) {
+                    shareJourneyText(x, hi)
                 }
             }
         }
@@ -293,4 +316,22 @@ private fun CardButton(label: String, icon: ImageVector, color: Color, modifier:
             Text(label, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
+}
+
+
+/** "On 12345 Suhaldev Exp, CNB → NDLS today. Running 25 min late, departed Etawah. Platform 3 at CNB. Coach B2." */
+internal fun shareJourneyText(x: NextInfo, hi: Boolean): String {
+    fun t(s: String) = Lang.t(hi, s)
+    val trip = x.trip
+    val lines = buildList {
+        add("🚆 ${trip.trainNo} ${trip.trainName.ifBlank { "" }}".trim() + " · ${trip.from} → ${trip.to} · ${trip.date}")
+        trip.leaves?.let { add(t("Leaves {0} at {1}").withArgs(trip.from, it.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)))) }
+        x.live?.let { l -> add(l.headline + (l.delayMin?.takeIf { it > 5 }?.let { " · " + t("{0} min late").withArgs("$it") } ?: "")) }
+        x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { add(t("Platform {0} at {1}").withArgs(it, trip.from)) }
+        x.coach?.let { add(t("Coach") + ": " + it.coach) }
+        if (trip.pnrStatus != null && trip.pnr != null) add("PNR ${trip.pnr}: ${trip.pnrStatus}")
+        add(t("Live status") + ": " + "https://enquiry.indianrail.gov.in/mntes/")
+        add("— Livechart")
+    }
+    return lines.joinToString("\n")
 }

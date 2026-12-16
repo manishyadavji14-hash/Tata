@@ -81,59 +81,6 @@ fun TrainAlertBanner(trainNo: String, modifier: Modifier = Modifier, showNormal:
     }
 }
 
-/** All special trains from the IRCTC train list, grouped by type, newest first. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SpecialTrainsScreen(nav: MainViewModel, chart: AppViewModel) {
-    val ctx = LocalContext.current
-    LaunchedEffect(Unit) { chart.ensureTrainList() }
-    var kind by remember { mutableStateOf<TrainAlerts.SpecialKind?>(null) }
-    var q by remember { mutableStateOf("") }
-    val fresh = remember(chart.trainList) { TrainAlerts.newSpecials(ctx) }
-    val specials = remember(chart.trainList) {
-        chart.trainList.filter { TrainAlerts.isSpecial(it) }.map { it to TrainAlerts.specialKind(it.name) }
-            .sortedWith(compareBy({ if (it.first.number in fresh) 0 else 1 }, { it.first.number }))
-    }
-    val shown = specials.filter { (tr, k) -> (kind == null || k == kind) && (q.isBlank() || tr.number.startsWith(q) || tr.name.contains(q, true)) }
-    Scaffold(topBar = {
-        TopAppBar(
-            navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } },
-            title = { Column { Text(t("Special trains"), fontWeight = FontWeight.Bold); Text("${specials.size} ${t("running or announced")}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) } },
-            actions = { IconButton(onClick = { chart.refreshTrainList() }) { Icon(Icons.Default.Refresh, t("Refresh")) } },
-        )
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), placeholder = { Text(t("Train No. / Train Name")) }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) })
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = kind == null, onClick = { kind = null }, label = { Text("${t("All")} ${specials.size}") })
-                TrainAlerts.SpecialKind.entries.forEach { k ->
-                    val n = specials.count { it.second == k }
-                    if (n > 0) FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text("${t(k.label)} $n") })
-                }
-            }
-            if (chart.trainList.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(t("Train numbers starting with 0 and names with SPL are special trains. The list refreshes every day; new ones are marked NEW."),
-                Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shown, key = { it.first.number }) { (tr, k) ->
-                    SectionCard(onClick = { nav.open(Route.Live(tr.number)) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CodeBadge(tr.number)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(tr.name.toTitleCase(), fontWeight = FontWeight.SemiBold)
-                                Text(t(k.label), style = MaterialTheme.typography.labelSmall, color = specialColor(k))
-                            }
-                            if (tr.number in fresh) Pill(t("NEW"), Color(0xFFD81B60), filled = true)
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 fun specialColor(k: TrainAlerts.SpecialKind) = when (k) {
     TrainAlerts.SpecialKind.Kumbh -> Color(0xFFEF6C00)
     TrainAlerts.SpecialKind.Exam -> Color(0xFF1565C0)

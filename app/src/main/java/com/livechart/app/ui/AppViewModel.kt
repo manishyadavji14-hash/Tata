@@ -683,6 +683,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         source = src.copy(check = if (src.check == ChartCheck.NewerLoading) ChartCheck.NewerFailed else src.check)
     }
 
+    private val fares = HashMap<String, Int?>()
+
+    /** Fare difference per person between two classes for this journey (IRCTC fare enquiry); null if unknown. */
+    suspend fun fareDifference(from: String, to: String): Int? {
+        val r = result ?: return null
+        suspend fun fare(cls: String): Int? {
+            val k = "$trainNo|$date|${r.code(r.boardIdx)}|${r.code(r.destIdx)}|$cls"
+            if (k in fares) return fares[k]
+            val v = runCatching { client.fare(trainNo, date, r.code(r.boardIdx), r.code(r.destIdx), cls).totalFare.toDoubleOrNull()?.toInt() }.getOrNull()
+            fares[k] = v
+            return v
+        }
+        val a = fare(from) ?: return null
+        val b = fare(to) ?: return null
+        return (b - a).takeIf { it > 0 }
+    }
+
     /** This run's stops from NTES (platform and coach order at each station), for the coach position guide. */
     var liveStops by mutableStateOf<Map<String, com.livechart.app.data.LiveStop>>(emptyMap())
         private set

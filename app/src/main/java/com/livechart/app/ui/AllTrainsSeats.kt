@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -621,6 +622,34 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
             // Before checking: which seats are worth reading at all.
             item { ComfortCard(comfort, { vm.changeComfort(it) }, showClasses = true) }
             vm.error?.let { e -> item { SectionCard { Text(t(e), color = MaterialTheme.colorScheme.error) } } }
+            // No direct seat (or no direct train): two trains with a change at a junction.
+            val f0 = vm.from; val t0 = vm.to
+            if (f0 != null && t0 != null && !vm.listing && (vm.trains.isNotEmpty() || vm.error != null)) item {
+                val checked = vm.trains.filter { it.readAt != null }
+                val noWhole = checked.isNotEmpty() && checked.all { it.whole == 0 }
+                Surface(
+                    onClick = { nav.open(Route.OneChange(f0.first, f0.second, t0.first, t0.second, vm.date.toString())) },
+                    color = soft(if (noWhole || vm.trains.isEmpty()) Brand.peach else Brand.blue, 0.08f), shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, (if (noWhole || vm.trains.isEmpty()) Brand.peach else Brand.blue).copy(alpha = 0.3f)),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.SwapHoriz, null, tint = Brand.peach)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                when {
+                                    vm.trains.isEmpty() -> t("No direct train? Go with one change")
+                                    noWhole -> t("No berth the whole way? Try one change at a junction")
+                                    else -> t("Journeys with one change")
+                                }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(t("Two trains via a big junction on the way, with a 30 minute to 8 hour change."), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.blue)
+                    }
+                }
+            }
             if (vm.trains.isNotEmpty()) {
                 val visible = vm.trains.filter { vm.inWindow(it.train) }
                 val ready = vm.readyTrains()

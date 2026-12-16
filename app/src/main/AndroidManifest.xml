@@ -52,6 +52,10 @@
                 android:resource="@xml/widget_live_info" />
         </receiver>
 
+        <receiver
+            android:name=".work.TatkalReceiver"
+            android:exported="false" />
+
         <service
             android:name=".work.AlarmService"
             android:exported="false"

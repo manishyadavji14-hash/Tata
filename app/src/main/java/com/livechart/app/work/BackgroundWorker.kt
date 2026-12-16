@@ -33,9 +33,27 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         private const val NAME = "livechart-background"
-        fun schedule(ctx: Context) {
-            val req = PeriodicWorkRequestBuilder<BackgroundWorker>(15, TimeUnit.MINUTES).build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+        /**
+         * Every 15 minutes, or every hour in battery saver. `changed` = the user changed the setting, so the
+         * running schedule is replaced.
+         */
+        fun schedule(ctx: Context, changed: Boolean = false) {
+            val minutes = if (LocalStore(ctx).bgMode == "saver") 60L else 15L
+            val req = PeriodicWorkRequestBuilder<BackgroundWorker>(minutes, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(NAME, if (changed) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+
+        /**
+         * "Only near a journey": is there anything to do in the next day and a half? A journey or PNR on the way,
+         * an active seat watch or a station alarm.
+         */
+        fun somethingSoon(store: LocalStore): Boolean {
+            val now = System.currentTimeMillis()
+            val today = java.time.LocalDate.now(com.livechart.app.data.TimeUtil.IST)
+            fun near(d: java.time.LocalDate?) = d != null && !d.isBefore(today.minusDays(1)) && !d.isAfter(today.plusDays(2))
+            return store.alarms().any { it.active } || store.watches().any { it.active } ||
+                store.journeys().any { (it.srcDepartureMs > 0 && it.srcDepartureMs in (now - 36 * 3600_000L)..(now + 36 * 3600_000L)) || near(runCatching { java.time.LocalDate.parse(it.date) }.getOrNull()) } ||
+                store.trips().any { near(com.livechart.app.ui.parsePnrDate(it.date)) }
         }
 
         /** One run soon (for example right after a seat watch is set), without waiting for the next 15-minute slot. */
@@ -70,6 +88,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val store = LocalStore(applicationContext)
         if (LiveWidget.ids(applicationContext).isNotEmpty()) LiveWidget.refreshAll(applicationContext)
         if (!store.notifications) return Result.success()
+        if (store.bgMode == "journeys" && !somethingSoon(store)) return Result.success()
         val hi = store.language == "hi"
         fun t(s: String) = Lang.t(hi, s)
         val now = System.currentTimeMillis()
@@ -109,14 +128,24 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(store.journeys().map { if (it.key in done && it.alert) it.copy(alerted = true) else it })
         }
 
+        // 1a) Chart 2 for journeys already told about chart 1: what changed (berths freed and taken).
+        runCatching { checkChart2(store, irctc, comfort, hi) }
+
         // 1b) Seat watches.
         runCatching { checkWatches(store, irctc, hi) }
 
         // 1c) PNR follow-up after the chart.
         runCatching { checkPnrs(store, irctc, hi) }
 
-        // 2) Station alarms run in AlarmService (works with the screen off); make sure it is running.
+        // 2) Station alarms and the journey-day notification run in AlarmService (works with the screen off).
         AlarmService.sync(applicationContext)
+        // If Android did not let the service start from the background, the worker keeps the journey-day
+        // notification (every 15 minutes) and the platform-change alert going itself.
+        if (!AlarmService.running) runCatching {
+            val info = JourneyDay.update(applicationContext, NtesClient())
+            if (info != null) Notifier.showOngoing(applicationContext, JourneyDay.NOTIFICATION_ID, info.title, info.text, mapOf("open" to "live", "trainNo" to info.journey.trainNo))
+            else Notifier.cancel(applicationContext, JourneyDay.NOTIFICATION_ID)
+        }
 
         // 4) Daily: new special trains, and cancellation/diversion changes for trains you follow.
         runCatching { checkAlerts(store, hi) }
@@ -145,6 +174,47 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(updated)
         }
         return Result.success()
+    }
+
+    /**
+     * After the first chart alert, keeps asking (one small request per run) until chart 2 is out, then reads it and
+     * says what changed on the user's stretch: "Chart 2: 4 berths freed, 2 taken · now 9 free".
+     */
+    private suspend fun checkChart2(store: LocalStore, irctc: IrctcClient, comfort: ComfortPref, hi: Boolean) {
+        fun t(x: String) = Lang.t(hi, x)
+        val now = System.currentTimeMillis()
+        val due = store.journeys().filter { it.alert && it.alerted && !it.chart2 }
+        val told = HashSet<String>()
+        for (j in due) {
+            if (timeLeft() < 30_000) break
+            val date = runCatching { LocalDate.parse(j.date) }.getOrNull() ?: continue
+            val dep = JourneyDay.leaves(j)?.atZone(com.livechart.app.data.TimeUtil.IST)?.toInstant()?.toEpochMilli()
+            // Past the boarding time (plus a late margin): nothing more to say.
+            if (dep != null && now > dep + 3 * 3600_000L) { told += j.key; continue }
+            val comp = runCatching { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: continue
+            if (comp.chartTwoDate == null) continue
+            val before = com.livechart.app.ui.ChartCache.get(applicationContext, j.trainNo, date, j.from)
+            val want = comfort.classes.takeIf { it.isNotEmpty() }
+            val s = runCatching { irctc.schedule(j.trainNo) }.getOrNull() ?: continue
+            val b = s.stations.indexOfFirst { it.code == j.from }
+            val d = s.stations.indexOfFirst { it.code == j.to }
+            if (b < 0 || d <= b) { told += j.key; continue }
+            val oldHits = before?.takeIf { it.read.chartType == 1 }?.let { sv -> ChartReader.matching(com.livechart.app.ui.hitsOf(sv.read, s, b, d), comfort) }
+            val out = timed { ChartReader.ensure(applicationContext, irctc, j.trainNo, date, j.from, j.to, want, comp) } ?: continue
+            val newHits = ChartReader.matching(out.hits, comfort)
+            val text = if (oldHits != null) {
+                val diff = ChartReader.diff(oldHits, newHits)
+                t("{0} berths freed, {1} taken since chart 1").withArgs("${diff.first.size}", "${diff.second.size}") + " · " + ChartReader.summary(newHits, hi) +
+                    (if (diff.first.isNotEmpty()) "\n" + t("Newly free") + ":\n" + ChartReader.berthLines(diff.first, 4, hi) else "")
+            } else ChartReader.summary(newHits, hi) + (if (newHits.isNotEmpty()) "\n" + ChartReader.berthLines(newHits, 3, hi) else "")
+            Notifier.show(
+                applicationContext, ("c2" + j.key).hashCode(), Notifier.CHANNEL_ALERTS,
+                t("Chart 2 prepared") + ": ${j.trainNo} ${j.from} → ${j.to}", text + "\n" + t("Tap to see the seats."),
+                mapOf("open" to "chart", "trainNo" to j.trainNo, "from" to j.from, "to" to j.to, "date" to j.date),
+            )
+            told += j.key
+        }
+        if (told.isNotEmpty()) store.saveJourneys(store.journeys().map { if (it.key in told) it.copy(chart2 = true) else it })
     }
 
     /**

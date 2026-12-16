@@ -18,9 +18,14 @@ data class RecentJourney(
     val srcDepartureMs: Long,
     val alert: Boolean = false,
     val alerted: Boolean = false,
+    /** "Chart 2 is out" was told for this journey (after the first chart alert). */
+    val chart2: Boolean = false,
 ) {
     val key get() = "$trainNo|$from|$to|$date"
 }
+
+/** "Tatkal opens at 10:00 AM" reminder; `key` = journey key + AC/SL. */
+data class TatkalReminder(val key: String, val at: Long, val title: String, val text: String)
 
 data class SavedTrip(
     val pnr: String,
@@ -117,6 +122,23 @@ class LocalStore(context: Context) {
         get() = p.getBoolean("journeyReminders", true)
         set(v) = p.edit().putBoolean("journeyReminders", v).apply()
 
+    /** Pinned notification on the day of a journey (platform, delay, when to be at the station). */
+    var journeyDay: Boolean
+        get() = p.getBoolean("journeyDay", true)
+        set(v) = p.edit().putBoolean("journeyDay", v).apply()
+
+    /** Background checks: "normal" (every 15 min), "saver" (every hour) or "journeys" (only near a journey). */
+    var bgMode: String
+        get() = p.getString("bgMode", "normal") ?: "normal"
+        set(v) = p.edit().putString("bgMode", v).apply()
+
+    // ---- Tatkal reminders: (key, epoch ms, title, text)
+    fun tatkal(): List<TatkalReminder> = list("tatkal").map { TatkalReminder(it.s("key"), it.optLong("at"), it.s("title"), it.s("text")) }
+
+    fun saveTatkal(items: List<TatkalReminder>) = save("tatkal", items.map {
+        JSONObject().put("key", it.key).put("at", it.at).put("title", it.title).put("text", it.text)
+    })
+
     private fun list(key: String): List<JSONObject> =
         runCatching { JSONArray(p.getString(key, "[]")).objects() }.getOrDefault(emptyList())
 
@@ -127,19 +149,19 @@ class LocalStore(context: Context) {
     fun journeys(): List<RecentJourney> = list("journeys").map {
         RecentJourney(
             it.s("trainNo"), it.s("trainName"), it.s("from"), it.s("to"), it.s("date"), it.s("departure"),
-            it.optLong("srcDepartureMs"), it.optBoolean("alert"), it.optBoolean("alerted"),
+            it.optLong("srcDepartureMs"), it.optBoolean("alert"), it.optBoolean("alerted"), it.optBoolean("chart2"),
         )
     }
 
     fun saveJourneys(items: List<RecentJourney>) = save("journeys", items.take(12).map {
         JSONObject().put("trainNo", it.trainNo).put("trainName", it.trainName).put("from", it.from).put("to", it.to)
             .put("date", it.date).put("departure", it.departure).put("srcDepartureMs", it.srcDepartureMs)
-            .put("alert", it.alert).put("alerted", it.alerted)
+            .put("alert", it.alert).put("alerted", it.alerted).put("chart2", it.chart2)
     })
 
     fun addJourney(j: RecentJourney) {
         val old = journeys().firstOrNull { it.key == j.key }
-        saveJourneys(listOf(j.copy(alert = old?.alert ?: j.alert, alerted = old?.alerted ?: false)) + journeys().filter { it.key != j.key })
+        saveJourneys(listOf(j.copy(alert = old?.alert ?: j.alert, alerted = old?.alerted ?: false, chart2 = old?.chart2 ?: false)) + journeys().filter { it.key != j.key })
     }
 
     // ---- trips (saved PNRs)

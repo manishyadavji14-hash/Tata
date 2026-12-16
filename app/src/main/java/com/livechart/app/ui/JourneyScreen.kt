@@ -138,6 +138,11 @@ fun ResultScreen(
                 item { TrainAlertBanner(r.composition.trainNo, runStart = com.livechart.app.data.TimeUtil.parseNtesDate(r.composition.trainStartDate)) }
                 if (tab <= 2) item { ChartStatusCard(vm, r) { info = true } }
                 if (tab == 0 && !r.scanning) item { WatchCard(vm, r, watches) }
+                if (tab == 0 && !r.scanning) item {
+                    ChartInsights(vm, r, onBerth = { cls, coach, no -> openBerth(cls, coach, no, "") }, onClass = { cls ->
+                        seatClass = cls; seatView = SeatView.Whole; selectedCoach = null; tab = 2
+                    })
+                }
                 when (tab) {
                     0 -> overview(vm, r, wholeCount, touching.size - wholeCount, paths.size, coachCounts, rake, vacantCount,
                         onLive = onLive,

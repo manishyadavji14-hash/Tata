@@ -93,6 +93,12 @@ object ComfortPrefs {
         return current
     }
 
+    /** Reads the choice from the phone again (after a backup was restored). */
+    fun reload(ctx: Context): ComfortPref {
+        loaded = false
+        return load(ctx)
+    }
+
     fun update(ctx: Context, c: ComfortPref) {
         current = c
         ctx.getSharedPreferences("comfort", Context.MODE_PRIVATE).edit()

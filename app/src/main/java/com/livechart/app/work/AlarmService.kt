@@ -63,8 +63,13 @@ class AlarmService : Service() {
         const val ACTION_TEST = "test"
         const val EXTRA_ID = "alarm_id"
 
+        /** True while the service runs in this process (the worker then leaves the journey-day notification to it). */
+        @Volatile
+        var running = false
+            private set
+
         fun sync(ctx: Context) {
-            val any = LocalStore(ctx).alarms().any { it.active }
+            val any = LocalStore(ctx).alarms().any { it.active } || JourneyDay.current(ctx) != null
             val i = Intent(ctx, AlarmService::class.java)
             if (any) runCatching { androidx.core.content.ContextCompat.startForegroundService(ctx, i) }
             else ctx.stopService(i)
@@ -95,6 +100,9 @@ class AlarmService : Service() {
     private val ntes = NtesClient()
     private var lastNtesCheck = HashMap<Long, Long>()
     private var ringingId: Long? = null
+    /** The journey-day text, refreshed every 2 minutes. */
+    private var journey: JourneyDay.Info? = null
+    private var lastJourneyCheck = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,6 +110,7 @@ class AlarmService : Service() {
         super.onCreate()
         StationDb.init(this)
         channels(this)
+        running = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,10 +128,13 @@ class AlarmService : Service() {
     private fun hi() = LocalStore(this).language == "hi"
 
     private fun startInForeground(text: String) {
-        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java).putExtra("open", "alarms").putExtra("trainNo", "-"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val jd = journey
+        val target = if (jd != null) Intent(this, MainActivity::class.java).putExtra("open", "live").putExtra("trainNo", jd.journey.trainNo)
+        else Intent(this, MainActivity::class.java).putExtra("open", "alarms").putExtra("trainNo", "-")
+        val open = PendingIntent.getActivity(this, 1, target, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(this, CH_RUN)
             .setSmallIcon(R.drawable.ic_stat_train)
-            .setContentTitle(Lang.t(hi(), "Station alarm is on"))
+            .setContentTitle(jd?.title ?: Lang.t(hi(), "Station alarm is on"))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
@@ -137,8 +149,9 @@ class AlarmService : Service() {
 
     private fun runningText(): String {
         val a = LocalStore(this).alarms().filter { it.active }
-        if (a.isEmpty()) return Lang.t(hi(), "No active alarms")
-        return a.joinToString("\n") { al ->
+        val jd = journey?.text
+        if (a.isEmpty()) return jd ?: Lang.t(hi(), "No active alarms")
+        return (if (jd != null) "$jd\n" else "") + a.joinToString("\n") { al ->
             val eta = if (al.etaMs > 0) " · ETA " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(al.etaMs)) else ""
             val dist = lastLocation?.let { loc -> StationDb.latLon(al.station)?.let { s -> " · %.0f km".format(StationDb.km(loc.latitude to loc.longitude, s)) } } ?: ""
             "${al.trainNo} → ${al.stationName}$eta$dist"
@@ -169,7 +182,15 @@ class AlarmService : Service() {
         while (scope.isActive) {
             val store = LocalStore(this)
             val active = store.alarms().filter { it.active }
-            if (active.isEmpty() && ringingId == null) { stopSelf(); return }
+            val today = JourneyDay.current(this, store)
+            if (active.isEmpty() && ringingId == null && today == null) { stopSelf(); return }
+            if (today == null) journey = null
+            else if (System.currentTimeMillis() - lastJourneyCheck > 120_000L) {
+                lastJourneyCheck = System.currentTimeMillis()
+                journey = runCatching { JourneyDay.update(this, ntes) }.getOrNull()
+                // The worker's copy of this notification is not needed while the service shows it.
+                Notifier.cancel(this, JourneyDay.NOTIFICATION_ID)
+            }
             for (a in active) {
                 val last = lastNtesCheck[a.id] ?: 0L
                 // Check NTES every 2 minutes, every minute when close.
@@ -265,6 +286,7 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         player?.runCatching { stop(); release() }
         vibrator()?.cancel()
         listener?.let { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) }

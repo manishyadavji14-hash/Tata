@@ -83,7 +83,24 @@ object ChartReader {
             SavedChart(trainNo, date.toString(), from, read, classes, now, now).also { ChartCache.put(ctx, it) }
         }
         val hits = withContext(Dispatchers.Default) { hitsOf(sv.read, s, b, d) }
+        // Keep a snapshot like the seat screen does, so "What changed" can compare charts read in the background.
+        if (readNow) runCatching {
+            val (vac, _) = ChartEngine.vacancies(sv.read, s)
+            com.livechart.app.data.HistoryStore(ctx).add(
+                trainNo, sv.comp.trainStartDate, from,
+                com.livechart.app.data.Snapshot(sv.scannedAt, sv.read.chartType, sv.comp.remote,
+                    vac.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
+            )
+        }
         return Outcome(s, b, d, sv, hits, readNow)
+    }
+
+    /** Berths free now that were not before (first), and berths free before that are taken now (second). */
+    fun diff(old: List<BerthHit>, new: List<BerthHit>): Pair<List<BerthHit>, List<BerthHit>> {
+        fun k(h: BerthHit) = "${h.cls}|${h.coach}|${h.no}"
+        val o = old.map { k(it) }.toSet()
+        val n = new.map { k(it) }.toSet()
+        return new.filter { k(it) !in o } to old.filter { k(it) !in n }
     }
 
     /** Berths that suit the comfort choice. */

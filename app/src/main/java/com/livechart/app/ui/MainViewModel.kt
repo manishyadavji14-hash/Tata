@@ -32,6 +32,9 @@ sealed interface Route {
     data class Map(val focusTrain: String? = null, val station: String? = null) : Route
     /** Charts saved on the phone, to open without typing anything (and without internet). */
     data object SavedCharts : Route
+    data object About : Route
+    /** Journeys with one change at a junction, when direct trains have no seat. */
+    data class OneChange(val from: String, val fromName: String, val to: String, val toName: String, val date: String) : Route
 }
 
 /** Navigation plus the small amount of state shared between screens. */
@@ -131,6 +134,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun changeReminders(on: Boolean) {
         reminders = on
         store.journeyReminders = on
+    }
+
+    var journeyDay by mutableStateOf(store.journeyDay)
+        private set
+    var bgMode by mutableStateOf(store.bgMode)
+        private set
+
+    fun changeJourneyDay(on: Boolean) {
+        journeyDay = on
+        store.journeyDay = on
+        com.livechart.app.work.AlarmService.sync(getApplication())
+    }
+
+    fun changeBgMode(mode: String) {
+        bgMode = mode
+        store.bgMode = mode
+        com.livechart.app.work.BackgroundWorker.schedule(getApplication(), changed = true)
+    }
+
+    /** After a backup was restored: read everything from the phone again. */
+    fun afterRestore() {
+        hindi = store.language == "hi"
+        themeMode = store.theme
+        notifications = store.notifications
+        reminders = store.journeyReminders
+        journeyDay = store.journeyDay
+        bgMode = store.bgMode
+        favourites = store.favourites
+        boardAt = store.boardAt; boardTo = store.boardTo; boardHours = store.boardHours
+        reload()
+        ComfortPrefs.reload(getApplication())
+        com.livechart.app.work.AlarmService.sync(getApplication())
+        com.livechart.app.work.BackgroundWorker.schedule(getApplication(), changed = true)
+        com.livechart.app.work.Tatkal.rearm(getApplication())
+    }
+
+    /** A station alarm for the end of a journey: "wake me 30 minutes before NDLS". Returns false without a start date. */
+    fun wakeMe(trainNo: String, trainName: String, srcDate: java.time.LocalDate, station: String, minutes: Int = 30) {
+        val name = com.livechart.app.data.StationDb.name(station) ?: station
+        setAlarm(StationAlarm(trainNo, trainName, com.livechart.app.data.NtesClient.date(srcDate), station, name, minutes))
     }
 
     fun reload() {

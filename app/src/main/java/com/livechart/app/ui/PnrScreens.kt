@@ -286,6 +286,17 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
                     }
                     IconButton(onClick = { nav.removeJourney(j) }) { Icon(Icons.Outlined.Delete, t("Remove"), tint = Brand.red) }
                 }
+                // Upcoming journeys: wake-me alarm, Tatkal reminder and share in one row.
+                val day = runCatching { LocalDate.parse(j.date) }.getOrNull()
+                if (day != null && !day.isBefore(todayIst())) {
+                    val src = if (j.srcDepartureMs > 0) java.time.Instant.ofEpochMilli(j.srcDepartureMs).atZone(com.livechart.app.data.TimeUtil.IST).toLocalDate() else null
+                    val ticket = nav.trips.firstOrNull { it.trainNo == j.trainNo && parsePnrDate(it.date) == day }
+                    Spacer(Modifier.height(8.dp))
+                    JourneyActions(nav, JourneyRef(j.trainNo, j.trainName, j.from, j.to, j.date, src, ticket?.cls, hasTicket = ticket != null)) {
+                        "🚆 ${j.trainNo} ${j.trainName} · ${j.from} → ${j.to} · ${prettyDate(j.date)}" + (if (j.departure.isNotBlank()) " · ${j.departure}" else "") +
+                            (ticket?.let { "\nPNR ${it.pnr}: ${it.lastStatus}" } ?: "") + "\n— Livechart"
+                    }
+                }
             }
         }
     }

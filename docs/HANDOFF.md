@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.6.0** (versionCode 20), 16 Dec 2026. It built the six features that were approved after 4.5.0 (see "Built in 4.6" below). The backlog is empty.
+Latest release: **4.7.0** (versionCode 21), 16 Dec 2026. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -61,6 +61,7 @@ Fast compile check while working: `./gradlew compileReleaseKotlin --no-daemon -q
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
 2. `./gradlew assembleRelease --no-daemon -q`
 3. `cp app/build/outputs/apk/release/app-release.apk dist/livechart.apk`
+3b. Update `dist/version.json` (versionCode, versionName, sha256, size, up to 3 short notes). The app reads it to show "Livechart X is ready" on Home and in About, so a release without it is never announced in the app.
 4. Check the APK:
    - `$SDK/build-tools/35.0.0/aapt2 dump badging dist/livechart.apk | grep ^package` shows the new version.
    - `$SDK/build-tools/35.0.0/apksigner verify --print-certs dist/livechart.apk` shows certificate SHA-256 `b40d58c8621c369c8a40b6f30ee87812b9ca6b9fd4b587dcf22fd892926b102c`. Any other value means the wrong key: don't ship it.
@@ -107,6 +108,12 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 | Next journey (4.6) | `ui/NextJourney.kt` (`NextJourneyViewModel`, `NextJourneyCard`), `ui/LiveTab.kt` (`liveSummary`) |
 | Coach guide (4.6) | `ui/CoachGuide.kt` (`coachSpot`, `CoachGuideLine`, `CoachGuideCard`, `MiniRake`), `AppViewModel.liveStops` |
 | Offline (4.6) | `data/Net.kt` (`Net.online`), `NtesClient.callKept` (saved NTES replies), `ui/OfflineUi.kt` (`OfflineBanner`, `SavedChartsEntry`, `SavedChartsScreen`), `ChartCache.all`, `ChartCheck.Offline` |
+| Special trains (4.7) | `ui/SpecialTrains.kt` (`SpecialsViewModel`, `runStateOf`, route + "Currently running" + date filters) |
+| About, updates, backup, background mode (4.7) | `ui/AboutUi.kt` (`AboutScreen`, `UpdateBanner`, `BackgroundSettingsCard`, `BackupCard`, `CREATOR`, `WHATS_NEW`), `data/UpdateChecker.kt`, `data/Backup.kt`, `LocalStore.bgMode`, `BackgroundWorker.schedule(changed)` / `somethingSoon` |
+| Chart insights (4.7) | `ui/ChartInsights.kt` (`ChartInsights` on Overview: Show the TTE `TteDialog`, `ChartChangeCard`, `UpgradeCard`, quota line; `QuotaNote` on the berth sheet), `AppViewModel.fareDifference`, `BackgroundWorker.checkChart2`, `ChartReader.diff` |
+| Journey day (4.7) | `work/JourneyDay.kt` (`current`, `update`; runs in `AlarmService` every 2 min, worker fallback), platform-change alert |
+| Quick actions (4.7) | `ui/JourneyActions.kt` (Wake me, Tatkal, Share), `work/TatkalReminder.kt` (`Tatkal`, `TatkalReceiver`, AlarmManager), `MainViewModel.wakeMe`, `data/DelayStats.kt` |
+| One change (4.7) | `ui/OneChange.kt` (`OneChangePlan`, `OneChangeViewModel`, `OneChangeScreen`, `Route.OneChange`), entry card in `AllTrainsSeats.kt` |
 | Strings | `ui/Lang.kt` |
 
 ## Data sources
@@ -132,6 +139,10 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 | Comfort choice | prefs `comfort` (`ComfortPrefs.load`, `update`) | until changed |
 | Live status, station boards, train instances, full routes (NTES) | `filesDir/ntes/<md5 of query>.json` (`NtesClient.callKept`) | 3 days, at most 150 files |
 | Seat watches | prefs `livechart_store`, key `watches` | until removed; at most 20 |
+| Tatkal reminders | prefs `livechart_store`, key `tatkal` (re-armed when the app opens) | past ones dropped |
+| Journey day state (last platform, delay, done) | prefs `journey_day` | |
+| Usual delay per train and station | prefs `delay_stats` | 20 hours |
+| Last update check | prefs `updates` | 6 hours |
 | One-off flags (PNR follow-up sent) | prefs `livechart_store`, keys `flag:pnrchart:<pnr>|<date>` | |
 
 ## Decisions to keep
@@ -166,6 +177,27 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 
 Checked with temporary JVM tests on sample data: berth counts and the notification text (English and Hindi), comfort filtering, RAC/WL detection, coach from a PNR status, and coach position from NTES strings (engine first, engine last, IRCTC positions, guess). Not checked (needs the phone on an Indian network): the worker reading charts in the background, notifications, the next-journey card with real NTES data, and offline behaviour.
 
+## Built in 4.7
+
+The user asked for their two ideas plus all fourteen suggested ones.
+
+1. **Special trains on a route** (user's idea). "On my route" (default, starts from the user's journey) lists NTES trains between the two stations that are specials, with times. "Currently running" tick: NTES runs per train (`runStateOf`: running now, starts today or tomorrow, or ran in the last 2 days). "Runs on <date>" tick: IRCTC booking search for that date, falling back to weekly days from the route (marked as such). "All specials" keeps the full list; the running tick there works only on lists of 60 or fewer (search or type first), to avoid 2,300 requests.
+2. **About** (user's idea): Settings → About Livechart. Creator Maneesh Yadav (`CREATOR`), version, update check, what's new (`WHATS_NEW`), data sources, disclaimer, share.
+3. **Update notice**: `dist/version.json`, checked every 6 hours; Home banner with the download link; About has "Check for updates".
+4. **Chart 2 alert**: after the chart-1 alert, the worker polls until chart 2 is out, reads it and notifies "N berths freed, M taken since chart 1" plus the new ones (`RecentJourney.chart2`). Overview shows the same comparison from chart snapshots (`ChartChangeCard`); background reads now save snapshots too.
+5. **Platform change alert** and 6. **Journey day notification**: from 4 h before the scheduled departure until the train leaves the boarding station, `AlarmService` shows where the train is, arrival, delay, platform and where to stand (coach from a confirmed PNR). The service may not start from the background on Android 12+, so the worker keeps the same notification every 15 min when the service is not running. Setting: Settings → Background → Journey day notification.
+7. **Tatkal reminder**: 5 min before 10:00 (AC) or 11:00 (SL/2S) on the day before the train leaves its first station; AlarmManager exact if allowed, else inexact; tapping opens irctc.co.in. Reminders are re-armed when the app opens (phone restarts clear alarms).
+8. **Show the TTE**: full-screen white card, big berth numbers, request line in English and Hindi, share.
+9. **Upgrade tip**: when the ticket class (or a single comfort class) has nothing free the whole way but a higher class has, with the fare difference from IRCTC's fare enquiry when it answers.
+10. **Quota berths**: count on Overview and a note on the berth sheet (non-GN quotas of free segments).
+11. **Usually late**: average delay at the boarding station over the last 7 runs, on the next-journey card.
+12. **Wake me** and 13. **Share journey**: quick actions on the next-journey card and on upcoming seat searches in Trips (with Tatkal).
+14. **One change**: junctions from the direct trains' routes and from the map (detour at most 30%), NTES trains to and from each junction, a 30 min to 8 h change, running days checked from routes, at most 4 per junction.
+15. **Backup and restore**: Settings → Backup (Android file picker, so Drive works). Prefs files `livechart_store`, `comfort`, `livechart`, `all_seats`, `train_alerts` (specials only). Restore overwrites keys in the file, keeps others.
+16. **Background checks**: Every 15 min, Battery saver (hourly) or Only near a journey (`somethingSoon`).
+
+Checked with temporary JVM tests: run status from NTES runs, connection timing (30 min minimum, next-day departures, 8 h maximum, same train excluded), Tatkal times, delay summary, held quotas, update file parsing, backup summary, chart comparison. Not checked (needs the phone): everything that calls IRCTC or NTES, notifications, the journey-day service, Tatkal alarm timing, the file picker.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -176,4 +208,5 @@ Checked with temporary JVM tests on sample data: berth counts and the notificati
 | 4.3.0 | 17 | `a2c2bcaf…` | 29,930,252 | `37baffd` |
 | 4.4.0 | 18 | `6a96876b…` | 29,946,636 | `4a57aa6` |
 | 4.5.0 | 19 | `21c22e35…` | 29,979,536 | `0557a34` |
-| **4.6.0** | 20 | `90cd41073f6cd406871d299109f5b9326bba187f9df8f71f9d4af132b7d8e007` | 30,028,688 | see `git log` |
+| 4.6.0 | 20 | `90cd4107…` | 30,028,688 | `019199b` |
+| **4.7.0** | 21 | `a9f30791a1594db416c7f0634afe427b089354150451608654e4fb1000665e93` | 30,094,320 | see `git log` |

@@ -133,6 +133,14 @@ fun SettingsScreen(nav: MainViewModel) {
                     SettingRow(Icons.Default.Notifications, t("Alarms & alerts"), t("Station alarms, chart alerts, alarm test")) { nav.open(Route.Alarms) }
                 }
             }
+            Section(t("BACKGROUND"))
+            BackgroundSettingsCard(nav)
+            Section(t("BACKUP"))
+            BackupCard(nav)
+            Section(t("ABOUT"))
+            Card {
+                SettingRow(Icons.Default.Info, t("About Livechart"), t("Created by {0} · version {1} · updates").withArgs(CREATOR, BuildConfig.VERSION_NAME)) { nav.open(Route.About) }
+            }
             Section(t("LEGAL"))
             Card {
                 Column {
@@ -145,7 +153,7 @@ fun SettingsScreen(nav: MainViewModel) {
             }
             Spacer(Modifier.height(12.dp))
             Text("${t("Version")} ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            Text(t("Made in India"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+            Text(t("Made in India") + " · " + t("Created by") + " " + CREATOR, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

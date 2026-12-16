@@ -188,6 +188,9 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 }
             }
 
+            // A newer Livechart is out: the link is right here.
+            UpdateBanner()
+
             // The next trip: live position, platform, chart and seats in one card.
             NextJourneyCard(nav, chart)
 

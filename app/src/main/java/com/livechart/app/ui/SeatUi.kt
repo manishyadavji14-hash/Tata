@@ -283,6 +283,10 @@ fun BerthDetailSheet(
                 Pill(stateLabel(state), stateColor(state))
             }
             if (guide != null) CoachGuideCard(guide)
+            QuotaNote(
+                (mine.filter { it.toIdx > r.boardIdx && it.fromIdx < r.destIdx }.map { it.quota } +
+                    chart?.segments?.filter { !it.occupied }?.map { it.quota }.orEmpty()).toSet(),
+            )
 
             // Hop-by-hop status on the passenger's stretch.
             Text(t("On your journey"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
