@@ -132,14 +132,15 @@ object Planner {
      * Because each next berth must stay free past the current one's end, the graph is
      * a DAG ordered by `toIdx`, so a simple O(n^2) dynamic program is enough.
      */
-    fun bestPlan(all: List<Vacancy>, b: Int, d: Int, homeClass: String?): Plan? {
+    fun bestPlan(all: List<Vacancy>, b: Int, d: Int, homeClass: String?, penalty: (Vacancy) -> Int = { 0 }): Plan? {
         val nodes = all.filter { it.toIdx > b && it.fromIdx < d }.sortedBy { it.toIdx }
         if (nodes.isEmpty()) return null
         val n = nodes.size
         val cost = IntArray(n) { Int.MAX_VALUE }
         val prev = IntArray(n) { -1 }
 
-        fun classPenalty(v: Vacancy) = if (homeClass != null && v.cls != homeClass) OTHER_CLASS else 0
+        // Other classes and berth positions the passenger does not want cost a little, so they are used only when needed.
+        fun classPenalty(v: Vacancy) = (if (homeClass != null && v.cls != homeClass) OTHER_CLASS else 0) + penalty(v)
 
         for (i in 0 until n) {
             val v = nodes[i]

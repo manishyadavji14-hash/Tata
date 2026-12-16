@@ -53,6 +53,7 @@ enum class TopStyle { Gradient, Dark, Surface, Background }
 
 fun topStyle(nav: MainViewModel, chart: AppViewModel): TopStyle = when (nav.stack.lastOrNull()) {
     is Route.Map -> TopStyle.Dark
+    is Route.Chart -> if (chart.loading && (chart.result == null || !chart.showPartial)) TopStyle.Background else TopStyle.Gradient
     is Route.Between, is Route.Board, is Route.SeatsAll -> TopStyle.Gradient
     null -> when (nav.tab) {
         Tab.Home -> TopStyle.Gradient
@@ -83,6 +84,7 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
                 is Route.SeatsAll -> AllTrainsSeatsScreen(nav, chart, top)
                 is Route.Assistant -> AssistantScreen(nav, chart)
                 is Route.Map -> MapScreen(nav, chart, top)
+                is Route.Chart -> ChartRoute(nav, chart)
                 null -> Tabs(nav, chart)
             }
             ScanBanner(nav, chart, allTrains, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 88.dp))
@@ -134,7 +136,8 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
                             // Stop here means stop: back to the search form.
                             onClose = { chart.cancelLoad(); chart.clearResult() },
                         )
-                    } else if (r == null) SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
+                    } else if (r == null && chart.opening) OpeningChart()
+                    else if (r == null) SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
                     else ResultScreen(chart, r, onAsk = { nav.open(Route.Assistant) }, onLive = {
                         nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString()))
                     })
@@ -152,10 +155,10 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
  */
 @Composable
 private fun ScanBanner(nav: MainViewModel, chart: AppViewModel, all: AllSeatsViewModel, modifier: Modifier) {
-    val onSeats = nav.stack.isEmpty() && nav.tab == Tab.Seats
+    val onSeats = (nav.stack.isEmpty() && nav.tab == Tab.Seats) || nav.stack.lastOrNull() is Route.Chart
     val onAll = nav.stack.lastOrNull() is Route.SeatsAll
     val p = chart.loadProgress
-    val left = all.trains.count { it.state == CheckState.Loading || it.state == CheckState.Waiting }
+    val left = all.left
     data class Info(val emoji: String, val title: String, val sub: String, val progress: Float?, val onView: () -> Unit, val onClose: (() -> Unit)?)
     val info: Info? = when {
         chart.loading && chart.scanInBackground && !onSeats -> Info(
@@ -191,3 +194,42 @@ private fun ScanBanner(nav: MainViewModel, chart: AppViewModel, all: AllSeatsVie
         }
     }
 }
+
+/** One train's chart opened from the all-trains list or a live status: Back goes back there, not to Home. */
+@Composable
+private fun ChartRoute(nav: MainViewModel, chart: AppViewModel) {
+    val r = chart.result
+    when {
+        chart.loading && (r == null || !chart.showPartial) -> ChartLoadingScreen(
+            "${chart.trainNo} · ${chart.boarding ?: ""} → ${chart.destination ?: ""}",
+            chart.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale.ENGLISH)),
+            chart.loadProgress,
+            partialReady = r != null,
+            onPartial = { chart.showPartial = true },
+            onBackground = { chart.runInBackground(); nav.back() },
+            onClose = { chart.cancelLoad(); chart.clearResult(); nav.back() },
+        )
+        r != null -> ResultScreen(
+            chart, r,
+            onAsk = { nav.open(Route.Assistant) },
+            onLive = { nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString())) },
+            onBack = { if (chart.loading && r.scanning) chart.showPartial = false else nav.back() },
+        )
+        else -> Column(Modifier.fillMaxSize()) {
+            GradientTopBar(t("Vacant seats"), chart.trainNo.ifEmpty { null }, onBack = { nav.back() })
+            if (chart.scheduleLoading || chart.opening) OpeningChart()
+            else SearchScreen(chart) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
+        }
+    }
+}
+
+/** Short wait while the route loads or a saved chart opens. */
+@Composable
+private fun OpeningChart() {
+    Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.material3.CircularProgressIndicator(color = Brand.blue)
+        Spacer(Modifier.size(12.dp))
+        Text(t("Opening the chart…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+

@@ -134,6 +134,10 @@ fun SearchScreen(vm: AppViewModel, onAllTrains: () -> Unit = {}) {
             }
         }
 
+        // Berth positions the passenger likes: lists show them, and journey paths use them first.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        ComfortCard(ComfortPrefs.current, { ComfortPrefs.update(ctx, it) }, showClasses = false, showWhole = false)
+
         Button(
             onClick = { vm.search() },
             enabled = !vm.loading && schedule != null && bIdx >= 0 && dIdx > bIdx,

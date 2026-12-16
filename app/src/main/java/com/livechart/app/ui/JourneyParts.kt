@@ -143,6 +143,7 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
             ChartPill("${t("Chart 1")} · ${hhmm(c.chartOneDate)}", r.chartType == 1, c.chartOneDate != null) { vm.selectChart(1) }
             ChartPill("${t("Chart 2")} · " + (c.chartTwoDate?.let { hhmm(it) } ?: t("not yet")), r.chartType == 2, c.chartTwoDate != null) { vm.selectChart(2) }
         }
+        vm.source?.let { SourceCard(vm, it) }
         if (!r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val missing = r.failedClasses + r.failedCoaches.map { it.substringAfter("|") }
@@ -152,6 +153,57 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text(t("{0} not loaded ({1})").withArgs("${missing.size}", missing.joinToString(", ")), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = BookedTint, fontWeight = FontWeight.SemiBold, maxLines = 2)
                 TextButton(onClick = { vm.retryFailed() }, enabled = !vm.loading) { Text(t("Retry"), color = BookedTint, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+/** Saved on the phone or read just now, what the check for a newer chart found, and the Rescan button. */
+@Composable
+private fun SourceCard(vm: AppViewModel, src: ChartSource) {
+    val col = if (src.saved) Brand.lavender else Brand.blue
+    Surface(color = soft(col, 0.08f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, col.copy(alpha = 0.25f))) {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (src.saved) "💾" else "📡", fontSize = 18.sp)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (src.saved) t("Saved chart · read {0}").withArgs(clock(src.readAt)) else t("Chart read {0}").withArgs(clock(src.readAt)),
+                        fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                    )
+                    val line = when (src.check) {
+                        ChartCheck.Checking -> t("Checking with IRCTC for a newer chart…")
+                        ChartCheck.NoNewer -> t("No newer chart yet (checked {0}). The chart is read again only when a new one comes.").withArgs(clock(src.checkedAt))
+                        ChartCheck.Final -> t("Final chart for your station. No newer chart will come.")
+                        ChartCheck.NewerLoading -> t("A newer chart is out. Reading it now; this one stays until it is ready.")
+                        ChartCheck.CheckFailed -> t("Could not reach IRCTC to check for a newer chart. Showing the saved one.")
+                        ChartCheck.NewerFailed -> t("A newer chart is out but could not be read yet. Tap Rescan to try again.")
+                        ChartCheck.None -> if (!src.saved) t("Saved on this phone. Opening this journey again is instant until a new chart comes.") else ""
+                    }
+                    if (line.isNotEmpty()) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (src.check == ChartCheck.Checking || src.check == ChartCheck.NewerLoading) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = col)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(line, style = MaterialTheme.typography.labelSmall,
+                            color = if (src.check == ChartCheck.NewerFailed || src.check == ChartCheck.CheckFailed) BookedTint else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                OutlinedButton(onClick = { vm.refresh() }, enabled = !vm.loading, shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Rescan"), fontWeight = FontWeight.Bold)
+                }
+            }
+            src.classes?.let { cls ->
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = col.copy(alpha = 0.2f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (cls.isEmpty()) t("This train has none of the classes in your comfort choice.")
+                        else t("Only {0} read (your comfort choice).").withArgs(cls.sortedBy { classRank(it) }.joinToString(", ")),
+                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { vm.readAllClasses() }, enabled = !vm.loading) { Text(t("Read all classes"), fontWeight = FontWeight.Bold) }
+                }
             }
         }
     }
@@ -220,10 +272,14 @@ fun LazyListScope.allSeatsV2(
     setView: (SeatView) -> Unit,
     layout: Boolean,
     setLayout: (Boolean) -> Unit,
+    comfort: ComfortPref,
+    onComfort: (ComfortPref) -> Unit,
     onBerth: (BerthRow) -> Unit,
 ) {
     val coach = selected?.let { rakeCoaches.getOrNull(it) }
-    val scope = rows.filter { (coach == null || (it.coach == coach.name && it.cls == coach.cls)) && (cls == null || it.cls == cls) }
+    val base = rows.filter { (coach == null || (it.coach == coach.name && it.cls == coach.cls)) && (cls == null || it.cls == cls) }
+    // The coach layout shows every berth; lists show only the berth positions the user wants.
+    val scope = if (coach != null && layout) base else base.filter { comfort.allowsBerth(it.code) }
     val counts = BerthState.entries.associateWith { s -> scope.count { it.state == s } }
     val classes = rows.map { it.cls }.distinct().sortedWith(compareBy({ if (it == r.homeClass) 0 else 1 }, { classRank(it) }))
     item {
@@ -250,6 +306,13 @@ fun LazyListScope.allSeatsV2(
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChoicePill(t("All classes"), cls == null, { setCls(null) })
                 classes.forEach { c -> ChoicePill(c, cls == c, { setCls(c) }) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoicePill(t("Any berth"), comfort.berths.isEmpty(), { onComfort(comfort.copy(berths = emptySet())) }, color = Brand.lavender)
+                BerthKind.entries.forEach { k ->
+                    ChoicePill(t(k.label), k in comfort.berths, { onComfort(comfort.copy(berths = if (k in comfort.berths) comfort.berths - k else comfort.berths + k)) }, color = Brand.lavender)
+                }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(verticalAlignment = Alignment.CenterVertically) {

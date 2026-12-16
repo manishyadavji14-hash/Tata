@@ -71,7 +71,8 @@ object ChartEngine {
     /** Longest wait for one coach chart or class list, including the client's retries. */
     const val PER_CALL_MS = 60_000L
 
-    private fun freeRows(charts: Map<String, List<CoachBerth>>): List<VacantRow> = charts.flatMap { (key, berths) ->
+    /** Free segments of full coach charts as vacancy rows (this is how quota-held berths such as TTE get in). */
+    internal fun freeRows(charts: Map<String, List<CoachBerth>>): List<VacantRow> = charts.flatMap { (key, berths) ->
         val (cls, coach) = key.split("|").let { it[0] to it[1] }
         berths.flatMap { b ->
             b.segments.filter { !it.occupied && it.from.isNotEmpty() && it.to.isNotEmpty() }
@@ -209,6 +210,21 @@ object ChartEngine {
         } finally {
             client.onRetry = null
         }
+    }
+
+    /** Adds classes read later from the same chart to an earlier read (both are from one chart). */
+    fun merge(old: ChartRead, add: ChartRead, classes: Set<String>): ChartRead = old.copy(
+        rows = old.rows.filter { it.cls !in classes } + add.rows,
+        coachCharts = old.coachCharts.filterKeys { it.substringBefore('|') !in classes } + add.coachCharts,
+        failedClasses = (old.failedClasses.filter { it !in classes } + add.failedClasses).distinct().sorted(),
+        failedCoaches = (old.failedCoaches.filter { it.substringBefore('|') !in classes } + add.failedCoaches).distinct().sorted(),
+        partial = false,
+    )
+
+    /** True when IRCTC gave nothing at all for the classes asked. */
+    fun empty(read: ChartRead, classes: Set<String>?): Boolean {
+        val asked = read.composition.coaches.map { it.cls }.distinct().filter { classes == null || it in classes }
+        return asked.isNotEmpty() && read.rows.isEmpty() && read.coachCharts.isEmpty() && read.failedClasses.size >= asked.size
     }
 
     fun stationIndex(s: Schedule): Map<String, Int> {

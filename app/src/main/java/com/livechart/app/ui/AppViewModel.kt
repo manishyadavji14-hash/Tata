@@ -105,6 +105,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runInBackground() { scanInBackground = true }
 
+    /** A search is on its way (route loading, or a saved chart opening): screens show a short spinner, not the empty form. */
+    var opening by mutableStateOf(false)
+        private set
+
+    /** Where the chart on screen came from (saved on the phone or read just now) and what the check for a newer one found. */
+    var source by mutableStateOf<ChartSource?>(null)
+        private set
+    /** The saved copy of the chart on screen. */
+    private var lastSaved: SavedChart? = null
+
     fun seenScan() { scanReady = false }
 
     /** Full coach charts loaded on demand, keyed "cls|coach". */
@@ -156,6 +166,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        ComfortPrefs.load(app)
         ensureTrainList()
         if (trainNo.length >= 4) loadSchedule(trainNo)
     }
@@ -191,6 +202,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (day != null) date = day
         if (cls != null) homeClass = cls.uppercase()
         schedule = null
+        opening = autoSearch
         loadSchedule(trainNo, autoSearch)
     }
 
@@ -216,11 +228,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val ti = codes.indexOf(jt)
                     if (destination == null && ti >= 0 && ti > bi) destination = jt
                 }
-                if (autoSearch && boarding != null && destination != null) search()
+                if (autoSearch && boarding != null && destination != null) search() else opening = false
             } catch (e: IrctcException) {
                 scheduleError = e.message
+                opening = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 scheduleError = "Could not load route: ${e.message}"
+                opening = false
             } finally {
                 scheduleLoading = false
             }
@@ -231,6 +247,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopAutoRefresh()
         result = null
         error = null
+        source = null
+        lastSaved = null
     }
 
     /** Back from the results: while a first scan runs, go back to its progress screen; otherwise leave. */
@@ -259,12 +277,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A new search replaces a scan that is still running (for example one left in the background).
         stopRunningScan()
         scanInBackground = false
-        fetchJob = viewModelScope.launch { fetch(s, bi, di) }
+        // A new search shows the latest chart (a chart picked by hand applied to the last search only).
+        chartChoice = 0
+        opening = true
+        fetchJob = viewModelScope.launch {
+            try { fetch(s, bi, di) } finally { opening = false }
+        }
     }
 
     private var fetchJob: Job? = null
 
     fun cancelLoad() {
+        opening = false
         stopRunningScan()
         scanInBackground = false
         com.livechart.app.work.Notifier.cancel(getApplication(), SCAN_NOTIFICATION)
@@ -307,15 +331,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Set by the UI so the home screen list refreshes after a search. */
     var onJourneysChanged: () -> Unit = {}
 
+    /** "Rescan chart": reads the whole chart from IRCTC again, even if no newer chart is out. The old one stays until it is done. */
     fun refresh() {
         val r = result ?: return
         stopRunningScan()
-        fetchJob = viewModelScope.launch { fetch(r.schedule, r.boardIdx, r.destIdx) }
+        fetchJob = viewModelScope.launch { fetch(r.schedule, r.boardIdx, r.destIdx, force = true) }
+    }
+
+    /** The saved chart has only some classes (read for "Your comfort" on the all-trains screen): read the others and add them. */
+    fun readAllClasses() {
+        val r = result ?: return
+        val saved = lastSaved ?: return
+        val missing = saved.missing(null)
+        if (missing.isEmpty() || loading) return
+        stopRunningScan()
+        val id = ++scanId
+        fetchJob = viewModelScope.launch {
+            loading = true
+            showPartial = true
+            error = null
+            val board = r.code(r.boardIdx)
+            try {
+                // Classes from a newer chart cannot be mixed with the saved ones: then read everything again.
+                val comp = client.composition(trainNo, date.toString(), board)
+                if (!ChartCache.sameChart(comp, saved.comp)) {
+                    loading = false
+                    if (id == scanId) scan(r.schedule, r.boardIdx, r.destIdx, comp, saved)
+                    return@launch
+                }
+                val more = ChartEngine.read(client, trainNo, date, board, saved.read.chartType, missing, comp,
+                    stretch = Triple(ChartEngine.stationIndex(r.schedule), r.boardIdx, r.destIdx)) { loadProgress = it }
+                if (id != scanId) return@launch
+                val merged = ChartEngine.merge(saved.read, more, missing)
+                val now = System.currentTimeMillis()
+                val ns = saved.copy(read = merged, classes = null, checkedAt = now)
+                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true, scan = id, fetchedAt = saved.scannedAt)
+                ChartCache.put(getApplication(), ns)
+                lastSaved = ns
+                source = source?.copy(classes = null, check = if (ns.final) ChartCheck.Final else ChartCheck.NoNewer, checkedAt = now)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (id == scanId) error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
+            } finally {
+                if (id == scanId) loading = false
+            }
+        }
     }
 
     fun selectChart(choice: Int) {
         chartChoice = choice
-        refresh()
+        val r = result ?: return
+        stopRunningScan()
+        // The saved chart is used when it is the one asked for; another chart is read from IRCTC.
+        fetchJob = viewModelScope.launch { fetch(r.schedule, r.boardIdx, r.destIdx) }
     }
 
     fun changeHomeClass(cls: String?) {
@@ -375,7 +444,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     rows = prev.rows + again.rows, failedClasses = again.failedClasses,
                     coachCharts = prev.coachCharts + again.coachCharts, failedCoaches = again.failedCoaches,
                 )
-                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true, scan = id)
+                publish(r.schedule, r.boardIdx, r.destIdx, merged, saveHistory = true, scan = id, fetchedAt = r.fetchedAt)
+                // The saved copy gets the coaches that loaded this time.
+                if (id == scanId) lastSaved?.takeIf { ChartCache.sameChart(it.comp, merged.composition) }?.let { sv ->
+                    val ns = sv.copy(read = merged)
+                    ChartCache.put(getApplication(), ns)
+                    lastSaved = ns
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -386,7 +461,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun publish(s: Schedule, bi: Int, di: Int, read: ChartRead, saveHistory: Boolean, partial: Boolean = false, scan: Int = -1) {
+    private suspend fun publish(
+        s: Schedule, bi: Int, di: Int, read: ChartRead, saveHistory: Boolean, partial: Boolean = false, scan: Int = -1,
+        fetchedAt: Long = System.currentTimeMillis(),
+    ) {
         if (!partial) {
             lastRead = read
             loadProgress = loadProgress.copy(step = 4, percent = 95, message = "Computing journey paths")
@@ -404,7 +482,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 fullSeats = Planner.fullJourneySeats(vacancies, bi, di).sortedWith(Planner.seatOrder(home)),
                 partialSeats = Planner.partialSeats(vacancies, bi, di),
                 plans = Planner.planOptions(vacancies, bi, di, home),
-                fetchedAt = System.currentTimeMillis(), skippedRows = skipped, failedClasses = read.failedClasses, history = emptyList(),
+                fetchedAt = fetchedAt, skippedRows = skipped, failedClasses = read.failedClasses, history = emptyList(),
                 coachCharts = read.coachCharts, failedCoaches = read.failedCoaches, usedCoachCharts = read.usedCoachCharts,
                 scanning = partial,
             )
@@ -417,7 +495,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Snapshot(built.fetchedAt, read.chartType, built.composition.remote, built.vacancies.map { "${it.cls}|${it.coach}|${it.berthNo}|${s.stations[it.fromIdx].code}|${s.stations[it.toIdx].code}" }.toSet()),
         ) else result?.history.orEmpty()
         result = built.copy(history = hist)
-        coachCharts = coachCharts + read.coachCharts
+        // A finished read has every coach chart it could get; while reading, charts are added as they come.
+        coachCharts = if (partial) coachCharts + read.coachCharts else read.coachCharts
         if (!partial) {
             result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
             loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
@@ -461,22 +540,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun fetch(s: Schedule, bi: Int, di: Int) {
+    /**
+     * Shows the chart for the current journey. A chart read before (on this or the all-trains screen) is shown at once
+     * from the phone; IRCTC is then asked with one small request whether a newer chart exists, and the whole chart is
+     * read again only if it does. `force` (Rescan chart) reads it again anyway.
+     */
+    private suspend fun fetch(s: Schedule, bi: Int, di: Int, force: Boolean = false) {
+        if (loading) return
+        val board = s.stations[bi].code
+        val prev = ChartCache.get(getApplication(), trainNo, date, board)?.takeIf { chartChoice == 0 || chartChoice == it.read.chartType }
+        if (force || prev == null) {
+            scan(s, bi, di, null, prev)
+            return
+        }
+        val id = ++scanId
+        error = null
+        // Already on screen (for example auto refresh): only the check below is needed.
+        val shown = result != null && lastSaved?.let { it.scannedAt == prev.scannedAt && it.board == prev.board && it.trainNo == prev.trainNo } == true &&
+            result?.destIdx == di
+        lastSaved = prev
+        if (!shown) {
+            coachErrors = emptyMap()
+            publish(s, bi, di, prev.read, saveHistory = false, scan = id, fetchedAt = prev.scannedAt)
+        }
+        opening = false
+        source = ChartSource(prev.scannedAt, saved = true, check = if (prev.final) ChartCheck.Final else ChartCheck.NoNewer, checkedAt = prev.checkedAt, classes = prev.classes)
+        if (prev.fresh) return
+        source = source?.copy(check = ChartCheck.Checking)
+        val comp = kotlinx.coroutines.withTimeoutOrNull(20_000) { runCatching { client.composition(trainNo, date.toString(), board) }.getOrNull() }
+        if (id != scanId) return
+        when {
+            comp == null -> source = source?.copy(check = ChartCheck.CheckFailed)
+            ChartCache.sameChart(comp, prev.comp) -> {
+                val t = ChartCache.touch(getApplication(), prev)
+                lastSaved = t
+                source = source?.copy(check = if (t.final) ChartCheck.Final else ChartCheck.NoNewer, checkedAt = t.checkedAt)
+            }
+            else -> {
+                // A newer chart is out: read it while the saved one stays on screen.
+                source = source?.copy(check = ChartCheck.NewerLoading)
+                scan(s, bi, di, comp, prev)
+            }
+        }
+    }
+
+    /** Reads the chart from IRCTC. `known` = composition fetched already; `prev` = the saved read, kept on screen until this one is done. */
+    private suspend fun scan(s: Schedule, bi: Int, di: Int, known: Composition?, prev: SavedChart?) {
         if (loading) return
         val id = ++scanId
         loading = true
-        // A first scan shows seats as coaches load. A refresh keeps the full old result on screen until the new one is done.
-        val livePartial = result == null
-        showPartial = result != null
+        opening = false
+        val onScreen = result != null
+        // A first scan shows seats as coaches load. With a chart on screen, it stays until the new read is done.
+        val livePartial = !onScreen
+        showPartial = onScreen
         scanReady = false
-        coachCharts = emptyMap()
+        if (!onScreen) coachCharts = emptyMap()
         coachErrors = emptyMap()
         error = null
         loadProgress = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
+        val board = s.stations[bi].code
         var pending: ChartRead? = null
         try {
-            val read = ChartEngine.read(
-                client, trainNo, date, s.stations[bi].code, chartChoice,
+            var read = ChartEngine.read(
+                client, trainNo, date, board, chartChoice, known = known,
                 stretch = Triple(ChartEngine.stationIndex(s), bi, di),
                 onPartial = onPartial@{ pr ->
                     if (!livePartial) return@onPartial
@@ -492,17 +619,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ) { loadProgress = it; progress = it.message; notifyProgress(it) }
             partialJob?.cancel()
             if (id != scanId) return
-            if (read.rows.isEmpty() && read.coachCharts.isEmpty() && read.failedClasses.size == read.composition.coaches.map { it.cls }.distinct().size) {
+            // Coaches IRCTC did not send this time are taken from the saved read of the same chart.
+            if (prev != null) read = ChartCache.fillGaps(read, prev.read)
+            if (ChartEngine.empty(read, null)) {
                 throw IrctcException("IRCTC did not return vacancy data after 3 retries. The chart may not be ready yet; tap Retry.")
             }
-            publish(s, bi, di, read, saveHistory = true, scan = id)
-            if (id == scanId) finishedScan()
+            val now = System.currentTimeMillis()
+            publish(s, bi, di, read, saveHistory = true, scan = id, fetchedAt = now)
+            if (id != scanId) return
+            // Only the latest chart is saved: it is what every later look at this journey needs.
+            if (read.chartType == latestChart(read.composition)) {
+                val sc = SavedChart(trainNo, date.toString(), board, read, null, now, now)
+                ChartCache.put(getApplication(), sc)
+                lastSaved = sc
+            }
+            // An older chart picked by hand is not saved, so there is nothing to say about saving it.
+            source = if (read.chartType == latestChart(read.composition))
+                ChartSource(now, saved = false, check = if (lastSaved?.final == true) ChartCheck.Final else ChartCheck.None, checkedAt = now, classes = null)
+            else null
+            finishedScan()
         } catch (e: IrctcException) {
-            error = e.message
+            if (id == scanId) {
+                error = e.message
+                markReadFailed(prev)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+            if (id == scanId) {
+                error = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+                markReadFailed(prev)
+            }
         } finally {
             // Only the current scan may change the state; a replaced one just stops.
             if (id == scanId) {
@@ -514,6 +661,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (error != null) { com.livechart.app.work.Notifier.cancel(getApplication(), SCAN_NOTIFICATION); scanInBackground = false }
             }
         }
+    }
+
+    /** A read failed while a saved chart is on screen: say so and keep showing it. */
+    private fun markReadFailed(prev: SavedChart?) {
+        if (prev == null || result == null) return
+        val src = source ?: return
+        source = src.copy(check = if (src.check == ChartCheck.NewerLoading) ChartCheck.NewerFailed else src.check)
     }
 
     companion object {

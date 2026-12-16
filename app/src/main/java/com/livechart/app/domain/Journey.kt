@@ -42,15 +42,15 @@ object Journey {
         }
     }
 
-    private fun alternativesFor(vs: List<Vacancy>, chosen: Vacancy, from: Int, to: Int, home: String?): List<Vacancy> =
+    private fun alternativesFor(vs: List<Vacancy>, chosen: Vacancy, from: Int, to: Int, home: String?, prefer: (Vacancy) -> Boolean): List<Vacancy> =
         vs.filter { it.key != chosen.key && covers(it, from, to) }
-            .sortedWith(compareBy<Vacancy>({ if (it.cls == chosen.cls) 0 else 1 }, { if (it.coach == chosen.coach) 0 else 1 })
+            .sortedWith(compareBy<Vacancy>({ if (prefer(it)) 0 else 1 }, { if (it.cls == chosen.cls) 0 else 1 }, { if (it.coach == chosen.coach) 0 else 1 })
                 .then(Planner.seatOrder(home)))
             .take(30)
 
-    private fun toPath(plan: Plan, vs: List<Vacancy>, home: String?, direct: Boolean) = JourneyPath(
+    private fun toPath(plan: Plan, vs: List<Vacancy>, home: String?, direct: Boolean, prefer: (Vacancy) -> Boolean) = JourneyPath(
         direct = direct,
-        legs = plan.legs.map { PathLeg(it.seat, it.boardIdx, it.leaveIdx, alternativesFor(vs, it.seat, it.boardIdx, it.leaveIdx, home)) },
+        legs = plan.legs.map { PathLeg(it.seat, it.boardIdx, it.leaveIdx, alternativesFor(vs, it.seat, it.boardIdx, it.leaveIdx, home, prefer)) },
         gaps = plan.gaps,
     )
 
@@ -61,10 +61,10 @@ object Journey {
      *     used, so each path switches at different berths or stations.
      * Paths that cannot cover the whole trip are listed last.
      */
-    fun paths(vs: List<Vacancy>, b: Int, d: Int, home: String?, max: Int = 6): List<JourneyPath> {
+    fun paths(vs: List<Vacancy>, b: Int, d: Int, home: String?, max: Int = 6, prefer: (Vacancy) -> Boolean = { true }): List<JourneyPath> {
         val out = ArrayList<JourneyPath>()
         val seen = HashSet<String>()
-        val full = vs.filter { covers(it, b, d) }.sortedWith(Planner.seatOrder(home))
+        val full = vs.filter { covers(it, b, d) }.sortedWith(compareBy<Vacancy> { if (prefer(it)) 0 else 1 }.then(Planner.seatOrder(home)))
         if (full.isNotEmpty()) {
             val first = full.first()
             out.add(JourneyPath(true, listOf(PathLeg(first, b, d, full.drop(1).take(30))), emptyList()))
@@ -75,7 +75,7 @@ object Journey {
         val pool = vs.filter { touches(it, b, d) && !covers(it, b, d) }
         var guard = 0
         while (out.size < max && guard++ < max * 8) {
-            val plan = Planner.bestPlan(pool.filter { it.key !in excluded }, b, d, home) ?: break
+            val plan = Planner.bestPlan(pool.filter { it.key !in excluded }, b, d, home) { if (prefer(it)) 0 else 30 } ?: break
             if (plan.legs.isEmpty()) break
             // Exclude the seat covering the shortest stretch so the next run finds a different path.
             val weakest = plan.legs.minByOrNull { it.leaveIdx - it.boardIdx }!!.seat
@@ -83,7 +83,7 @@ object Journey {
             if (!seen.add(plan.signature)) continue
             // Same change stations as an existing path: its seats are already listed as alternatives.
             if (!shapes.add(plan.legs.joinToString("|") { "${it.boardIdx}-${it.leaveIdx}" } + plan.gaps.joinToString { "${it.fromIdx}-${it.toIdx}" })) continue
-            out.add(toPath(plan, vs, home, direct = false))
+            out.add(toPath(plan, vs, home, direct = false, prefer))
         }
         val anyWhole = out.any { it.whole }
         return out.filter { it.whole || !anyWhole }.sortedWith(compareBy({ if (it.whole) 0 else 1 }, { if (it.direct) 0 else 1 }, { if (it.whole) it.changes else -it.seatedHops() }, { it.changes }))

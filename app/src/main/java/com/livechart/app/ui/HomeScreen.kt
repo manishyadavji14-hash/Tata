@@ -156,7 +156,8 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 PrimaryCta(t("Find vacant seats"), Icons.Default.AirlineSeatReclineNormal, enabled = from != null && to != null, onClick = {
                     val f = from ?: return@PrimaryCta; val tt = to ?: return@PrimaryCta
                     nav.rememberRoute(f, tt)
-                    nav.open(Route.SeatsAll(f.first, f.second, tt.first, tt.second, autoCheck = true, date = day.toString()))
+                    // The list opens with chart times and saved charts; the user checks the train they want (or all ready ones).
+                    nav.open(Route.SeatsAll(f.first, f.second, tt.first, tt.second, autoCheck = false, date = day.toString()))
                 })
                 Spacer(Modifier.height(10.dp))
                 SecondaryCta(t("Find trains"), Icons.Default.Train, enabled = from != null && to != null, onClick = {

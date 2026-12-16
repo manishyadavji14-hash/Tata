@@ -223,7 +223,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                         // Opened from a journey search: search that journey straight away.
                         val day = route.date?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
                         chart.prefill(route.trainNo, route.from, route.to, day, null, autoSearch = route.from != null && route.to != null)
-                        nav.goTab(Tab.Seats)
+                        nav.open(Route.Chart)
                     }
                     PillChip(t("Train speed"), Icons.Default.Speed, selected = speedOn) {
                         if (speedOn) speedOn = false

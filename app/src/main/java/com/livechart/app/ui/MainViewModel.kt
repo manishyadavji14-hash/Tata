@@ -27,6 +27,8 @@ sealed interface Route {
     data object Specials : Route
     data class SeatsAll(val from: String? = null, val fromName: String? = null, val to: String? = null, val toName: String? = null, val autoCheck: Boolean = false, val date: String? = null) : Route
     data object Assistant : Route
+    /** One train's chart (the AppViewModel's journey) opened from another screen; Back returns there. */
+    data object Chart : Route
     data class Map(val focusTrain: String? = null, val station: String? = null) : Route
 }
 

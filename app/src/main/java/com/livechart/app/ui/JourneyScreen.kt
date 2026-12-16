@@ -55,8 +55,9 @@ private enum class SeatFilter { All, Whole, Part, Booked, Unknown }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}) {
-    BackHandler { vm.leaveResult() }
+fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}, onBack: (() -> Unit)? = null) {
+    val goBack = onBack ?: { vm.leaveResult() }
+    BackHandler { goBack() }
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var pathClass by rememberSaveable { mutableStateOf<String?>(null) }
@@ -80,8 +81,10 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
     val touching = remember(r) { r.vacancies.filter { Journey.touches(it, b, d) } }
     val wholeCount = remember(r) { touching.count { Journey.covers(it, b, d) } }
     val classes = remember(r) { r.composition.coaches.map { it.cls }.distinct().sortedWith(compareBy({ if (it == r.homeClass) 0 else 1 }, { classRank(it) })) }
-    val paths = remember(r, pathClass) {
-        Journey.paths(if (pathClass == null) r.vacancies else r.vacancies.filter { it.cls == pathClass }, b, d, r.homeClass)
+    val comfort = ComfortPrefs.current
+    // Seats in the berth positions the user likes come first.
+    val paths = remember(r, pathClass, comfort.berths) {
+        Journey.paths(if (pathClass == null) r.vacancies else r.vacancies.filter { it.cls == pathClass }, b, d, r.homeClass, prefer = { comfort.allowsBerth(it.berthCode) })
     }
     val coachCounts = remember(r) {
         Journey.byCoach(r.vacancies, rakeCoaches.map { it.cls to it.name }, rakeCoaches.associate { "${it.cls}|${it.name}" to it.positionFromEngine }, b, d)
@@ -95,7 +98,7 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
         Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             // Gradient header with the three coloured tabs sitting on it.
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)).background(Brand.header)) {
-                GradientTopBar(t("Journey options"), "${r.composition.trainNo} · ${r.code(b)} → ${r.code(d)} · $dayText", onBack = { vm.leaveResult() }) {
+                GradientTopBar(t("Journey options"), "${r.composition.trainNo} · ${r.code(b)} → ${r.code(d)} · $dayText", onBack = goBack) {
                     GlassPill(t("Ask AI"), "✨", onAsk)
                     IconButton(onClick = { vm.refresh() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh"), tint = Color.White) }
                     Box {
@@ -145,6 +148,7 @@ fun ResultScreen(vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLiv
                     2 -> allSeatsV2(
                         vm, r, berthRows, rake, rakeCoaches, selectedCoach, { selectedCoach = it }, seatClass, { seatClass = it },
                         seatView, { seatView = it }, layoutView, { layoutView = it },
+                        comfort, { ComfortPrefs.update(ctx, it) },
                     ) { row -> openBerth(row.cls, row.coach, row.no, row.code) }
                     3 -> deboarding(r) { v -> openBerth(v.cls, v.coach, v.berthNo, v.berthCode) }
                     else -> history(vm, r)
@@ -318,6 +322,19 @@ private fun LazyListScope.overview(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GradientStat("$whole", "✓ " + t("Berths free the whole way"), listOf(Color(0xFF2BBE7D), Color(0xFF13905A)), Modifier.weight(1f)) { onSeats(SeatFilter.Whole, null) }
                 GradientStat("$part", t("Free for part of the way"), listOf(Color(0xFF7180F6), Color(0xFF4A3FCF)), Modifier.weight(1f)) { onSeats(SeatFilter.Part, null) }
+            }
+            val comfort = ComfortPrefs.current
+            if (comfort.berths.isNotEmpty()) {
+                val n = r.vacancies.filter { Journey.covers(it, b, d) && comfort.allowsBerth(it.berthCode) }.distinctBy { Triple(it.cls, it.coach, it.berthNo) }.size
+                Surface(onClick = { onSeats(SeatFilter.Whole, null) }, color = soft(Brand.lavender, 0.10f), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("💺", fontSize = 16.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(t("{0} of them suit your comfort ({1})").withArgs("$n", comfortText(comfort, withClasses = false)), Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand.lavender)
+                    }
+                }
             }
             Spacer(Modifier.height(14.dp))
             LegBar(r, legs)
