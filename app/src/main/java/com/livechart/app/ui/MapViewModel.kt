@@ -107,6 +107,8 @@ data class MapTrain(
     val destEta: String? = null,
     val kmLeft: Int? = null,
     val kind: TrainKind = TrainKind.Express,
+    /** Placed from a station board only (no live status read yet): about right, not exact. */
+    val approx: Boolean = false,
 )
 
 data class Viewport(val south: Double, val north: Double, val west: Double, val east: Double, val zoom: Double) {
@@ -133,6 +135,9 @@ class MapViewModel : ViewModel() {
 
     private val statusCache = ConcurrentHashMap<String, Cached>()
     private val boardCache = ConcurrentHashMap<String, Pair<Long, List<Pair<String, String>>>>()
+    /** Each train last seen on a station board: the board row, the station and when it was read. */
+    private data class Sighting(val bt: com.livechart.app.data.BoardTrain, val station: String, val at: Long)
+    private val sightings = ConcurrentHashMap<String, Sighting>()
     private val failed = ConcurrentHashMap<String, Long>()
     /** Train type codes seen on station boards ("SUF", "MEX", "MEMU"…). */
     private val types = ConcurrentHashMap<String, String>()
@@ -306,7 +311,7 @@ class MapViewModel : ViewModel() {
             // Marked only when finished: a scan cut short by a new touch is redone when the fingers lift.
             lastScanned = v
             publish()
-            if (statusCache.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
+            if (statusCache.isEmpty() && sightings.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -330,7 +335,7 @@ class MapViewModel : ViewModel() {
             if (s.code.length <= 3) sc += 5
             return sc
         }
-        val grid = when { v.zoom >= 10 -> 4; v.zoom >= 7 -> 3; else -> 3 }
+        val grid = when { v.zoom >= 10 -> 4; v.zoom >= 7 -> 5; else -> 8 }
         val perCell = if (v.zoom >= 9) 2 else 1
         val dLat = (v.north - v.south) / grid
         val dLon = (v.east - v.west) / grid
@@ -344,15 +349,22 @@ class MapViewModel : ViewModel() {
         }
         // At country/state zoom only real hubs are worth asking.
         val filtered = if (v.zoom < 7) picked.filter { score(it) >= 30 } else picked
-        return filtered.sortedByDescending { score(it) }.take(if (v.zoom >= 9) 14 else 9)
+        // Each board lists every train due in the next 2 hours, so more boards = many more trains on the map.
+        return filtered.sortedByDescending { score(it) }.take(if (v.zoom >= 9) 14 else if (v.zoom >= 7) 20 else 45)
     }
 
     private suspend fun board(code: String): List<Pair<String, String>> {
         boardCache[code]?.let { (t, l) -> if (System.currentTimeMillis() - t < 5 * 60_000) return l }
+        val now = System.currentTimeMillis()
         val list = runCatching {
             gate.withPermit { Ntes.client.trainsAtStation(code, 2, null).second }
                 .onEach { bt -> (bt.type.ifBlank { bt.typeDesc }).takeIf { it.isNotBlank() }?.let { types[bt.number] = it } }
                 .filterNot { it.cancelled }
+                .onEach { bt ->
+                    // The board closest in time to the train's passing places it best.
+                    val old = sightings[bt.number]
+                    if (old == null || now - old.at > 10 * 60_000 || boardGap(bt) < boardGap(old.bt)) sightings[bt.number] = Sighting(bt, code, now)
+                }
                 .filter { it.startDate.isNotEmpty() }
                 .map { it.number to it.startDate }
         }.getOrDefault(emptyList())
@@ -400,7 +412,10 @@ class MapViewModel : ViewModel() {
         publishJob = viewModelScope.launch {
             // Placing every train is real work; keep it off the main thread.
             val all = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                statusCache.values.mapNotNull { c -> place(c.status, c.at)?.let { m -> m.copy(kind = TrainKind.of(m.trainNo, m.name, types[m.trainNo])) } }
+                val exact = statusCache.values.mapNotNull { c -> place(c.status, c.at)?.let { m -> m.copy(kind = TrainKind.of(m.trainNo, m.name, types[m.trainNo])) } }
+                val have = exact.map { it.trainNo }.toSet()
+                val now = System.currentTimeMillis()
+                exact + sightings.values.filter { it.bt.number !in have && now - it.at < 20 * 60_000 }.mapNotNull { placeFromBoard(it.bt, it.station, it.at) }
             }
             if (touching) { pendingPublish = true; return@launch }
             val cats = all.associateWith { MapCategory.of(it) }
@@ -498,6 +513,52 @@ class MapViewModel : ViewModel() {
         val MAJOR get() = StationDb.MAJOR
 
         /** Latitude/longitude of a train from its last NTES report, moved along by time. */
+        /** Minutes between now and the train's time at the board's station (smaller = better placed). */
+        private fun boardGap(bt: com.livechart.app.data.BoardTrain): Long {
+            val it = com.livechart.app.data.BoardTiming.item(bt, TimeUtil.nowIst())
+            val t = (if (bt.arrived) it.expectedDepartureAt else it.expectedAt) ?: it.scheduledAt ?: return 999
+            return kotlin.math.abs(java.time.Duration.between(TimeUtil.nowIst(), t).toMinutes())
+        }
+
+        /**
+         * Where a train seen on a station board is now, roughly: at the station while it stands there; before it, on the
+         * way from its source, by the minutes still to go; after it, towards its destination, by the minutes since it
+         * left (at about 55 km/h, at most 120 km). Straight-line, so it is marked as approximate.
+         */
+        internal fun placeFromBoard(bt: com.livechart.app.data.BoardTrain, station: String, seenAt: Long): MapTrain? {
+            val here = StationDb.latLon(station) ?: return null
+            val now = TimeUtil.nowIst()
+            val item = com.livechart.app.data.BoardTiming.item(bt, now)
+            val arr = item.expectedAt ?: item.scheduledAt
+            val dep = item.expectedDepartureAt ?: arr
+            fun towards(target: String, km: Double): Pair<Double, Double> {
+                val t = StationDb.latLon(target) ?: return here
+                val total = StationDb.km(here, t).coerceAtLeast(1.0)
+                val f = (km / total).coerceIn(0.0, 1.0)
+                return (here.first + (t.first - here.first) * f) to (here.second + (t.second - here.second) * f)
+            }
+            val minsToArr = arr?.let { java.time.Duration.between(now, it).toMinutes() }
+            val minsSinceDep = dep?.let { java.time.Duration.between(it, now).toMinutes() }
+            val name = StationDb.name(station)?.let { StationDb.titleCase(it) } ?: station
+            val (pos, headline, atStation) = when {
+                bt.departed || (minsSinceDep != null && minsSinceDep > 2 && bt.arrived) ->
+                    Triple(towards(bt.destination, ((minsSinceDep ?: 0) * 55.0 / 60).coerceIn(0.0, 120.0)), "Left $name", false)
+                bt.arrived || (minsToArr != null && minsToArr <= 0 && (minsSinceDep ?: 0) <= 2) -> Triple(here, "At $name", true)
+                minsToArr != null -> Triple(towards(bt.source, (minsToArr * 55.0 / 60).coerceIn(0.0, 120.0)), "Arriving $name in $minsToArr min", false)
+                else -> return null
+            }
+            if (bt.source == station && !bt.departed && (minsToArr ?: 0) > 0) return null // not started yet
+            return MapTrain(
+                trainNo = bt.number, name = bt.name, startDate = bt.startDate, lat = pos.first, lon = pos.second, delayMin = item.delayMin,
+                headline = headline, nextName = if (!bt.arrived) "$name ($station)" else null,
+                nextEta = arr?.takeIf { !bt.arrived }?.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH)),
+                reportAgeMin = (System.currentTimeMillis() - seenAt) / 60_000, estimated = true, atStation = atStation,
+                route = emptyList(), passedCount = 0, fetchedAt = seenAt,
+                destName = StationDb.name(bt.destination)?.let { StationDb.titleCase(it) } ?: bt.destinationName,
+                kind = TrainKind.of(bt.number, bt.name, bt.type.ifBlank { bt.typeDesc }), approx = true,
+            )
+        }
+
         fun place(s: LiveStatus, fetchedAt: Long = System.currentTimeMillis()): MapTrain? {
             val est = LivePosition.estimate(s)
             val p = est.position ?: return null

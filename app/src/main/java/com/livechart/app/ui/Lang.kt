@@ -794,5 +794,7 @@ By using Livechart you agree that:
         "{0} is not running now. Opening its live status." to "{0} अभी नहीं चल रही। इसका लाइव स्टेटस खुल रहा है।",
         "Station layout: platforms, foot overbridges, entry and exit gates, and the walk to your platform" to "स्टेशन नक्शा: प्लेटफ़ॉर्म, फुट ओवरब्रिज, प्रवेश और निकास गेट, और आपके प्लेटफ़ॉर्म तक का रास्ता",
         "Train map: search any train, show or hide train types, follow a train, swipe up for live status" to "ट्रेन मैप: कोई भी ट्रेन खोजें, ट्रेन के प्रकार दिखाएँ या छिपाएँ, ट्रेन के साथ चलें, लाइव स्टेटस के लिए ऊपर स्वाइप करें",
+        "Approximate position from a station board. Reading the exact position…" to "स्टेशन बोर्ड से अनुमानित जगह। सही जगह पढ़ी जा रही है…",
+        "Many more trains on the map: every train due at about 45 big stations is shown" to "मैप पर बहुत ज़्यादा ट्रेनें: लगभग 45 बड़े स्टेशनों पर आने वाली हर ट्रेन दिखती है",
     )
 }

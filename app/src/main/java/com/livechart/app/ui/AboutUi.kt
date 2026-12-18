@@ -40,6 +40,7 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Many more trains on the map: every train due at about 45 big stations is shown",
     "Station layout: platforms, foot overbridges, entry and exit gates, and the walk to your platform",
     "Train map: search any train, show or hide train types, follow a train, swipe up for live status",
     "Saved charts delete themselves once the train reaches your station; long press to delete one",

@@ -141,8 +141,8 @@ private val iconCache = HashMap<String, BitmapDrawable>()
  * train, the number and the type under it, and a dot for the delay. `body` overrides the colour (same-route view).
  * Cached per look.
  */
-private fun trainIcon(ctx: Context, no: String, kind: TrainKind, dot: Int, body: Int?, selected: Boolean, fav: Boolean, compact: Boolean): BitmapDrawable {
-    val key = "$no|$kind|$dot|$body|$selected|$fav|$compact"
+private fun trainIcon(ctx: Context, no: String, kind: TrainKind, dot: Int, body: Int?, selected: Boolean, fav: Boolean, compact: Boolean, approx: Boolean = false): BitmapDrawable {
+    val key = "$no|$kind|$dot|$body|$selected|$fav|$compact|$approx"
     iconCache[key]?.let { return it }
     if (iconCache.size > 800) iconCache.clear()
     val d = ctx.resources.displayMetrics.density
@@ -205,7 +205,8 @@ private fun trainIcon(ctx: Context, no: String, kind: TrainKind, dot: Int, body:
     cv.drawCircle(cx, cy, 5.5f * d, p)
     p.color = dot
     cv.drawCircle(cx, cy, 4f * d, p)
-    return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
+    // Approximate (board-only) trains are drawn lighter until their exact position is known.
+    return BitmapDrawable(ctx.resources, bmp).also { if (approx && !selected) it.alpha = 165; iconCache[key] = it }
 }
 
 /** A round bubble with the number of trains grouped there. */
@@ -422,8 +423,9 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                 tr.trainNo in sr.backward -> 0xFFFF6D00.toInt()
                 else -> 0xFF2962FF.toInt()
             }
-            m.icon = trainIcon(ctx, tr.trainNo, tr.kind, delayColor(tr.delayMin), routeColor, tr.trainNo == selected, tr.trainNo in nav.favourites, compact)
-            m.setOnMarkerClickListener { _, _ -> selected = tr.trainNo; true }
+            m.icon = trainIcon(ctx, tr.trainNo, tr.kind, delayColor(tr.delayMin), routeColor, tr.trainNo == selected, tr.trainNo in nav.favourites, compact, tr.approx)
+            // A train placed from a station board only: its exact position is read when it is tapped.
+            m.setOnMarkerClickListener { _, _ -> selected = tr.trainNo; if (tr.approx) scope.launch { vm.track(tr.trainNo) }; true }
             mv.overlays.add(m)
         }
         trainMarkers.keys.retainAll(shown)
@@ -655,6 +657,7 @@ private fun TrainCard(tr: MapTrain, fav: Boolean, full: Boolean, onToggle: () ->
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close")) }
             }
             Column(Modifier.padding(end = 8.dp)) {
+                if (tr.approx) Text(t("Approximate position from a station board. Reading the exact position…"), style = MaterialTheme.typography.labelSmall, color = PartTint)
                 Text(tr.headline, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (tr.nextName != null) Text("${t("Next")}: ${tr.nextName}" + (tr.nextEta?.let { " · ETA $it" } ?: ""), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 Spacer(Modifier.height(8.dp))

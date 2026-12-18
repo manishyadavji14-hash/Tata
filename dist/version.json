@@ -1,12 +1,11 @@
 {
-  "versionCode": 25,
-  "versionName": "4.9.0",
+  "versionCode": 26,
+  "versionName": "4.9.1",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f",
-  "size": 30159856,
+  "sha256": "e49cf7af94d8b2b1dc75fe85aa52ae7408d3b933b78172012369b0562894d709",
+  "size": 30159852,
   "notes": [
-    "Station layout: platforms, foot overbridges, gates and the walk to your platform",
-    "Search any train on the map, show or hide train types, follow a train",
-    "Swipe up on a train card for its live status"
+    "Many more trains on the train map",
+    "Trains placed from station boards, exact position on tap"
   ]
 }

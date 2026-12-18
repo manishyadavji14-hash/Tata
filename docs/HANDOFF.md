@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.9.0** (versionCode 25), 18 Dec 2026 (station layout and map search; see "4.9" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.9.1** (versionCode 26), 18 Dec 2026 (more trains on the map; see "4.9.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -225,6 +225,10 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 - **Map**: search bar (trains on the map, every train by number or name via `MapViewModel.track`, which loads a train that is not in view and keeps it shown; stations), map key with the eight `MapCategory` groups, counts, tick to hide (`hidden`, `counts`), Follow (centres on the train and turns the map to its direction; touching the map stops it), swipe up on the train card opens live status, card shows the next 4 stops.
 - **Not built: 3D.** osmdroid only draws flat maps. A tilted 3D map needs MapLibre with vector tiles (for example OpenFreeMap, no key); a 3D train like RailRadar's chase view needs a 3D engine (SceneView/Filament) and models. Both are large changes; told to the user as a possible next step.
 
+## 4.9.1: many more trains on the map
+
+Why the map had ~130 trains: there is no "all running trains" feed without a server (RailRadar runs its own backend). The map found trains by reading at most 9 station boards in view and then one live status per train (max 45-70 per scan). Now: up to 45 boards at country zoom (8×8 grid of junctions), 20 at state zoom, 14 close up; every train on those boards is placed straight from the board (`MapViewModel.placeFromBoard`: at the station, or along a straight line from the source / towards the destination at ~55 km/h, max 120 km; `MapTrain.approx`, drawn lighter). Live status is still read for up to 45-70 trains per scan, and for any approx train when tapped (`vm.track`); exact positions replace approx ones. Sightings older than 20 min are dropped. Requests per scan: about 45 boards + 45 statuses, versus 9 + 45 before.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -240,4 +244,4 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 | 4.7.1 | 22 | `da6e8673…` | 30,110,704 | `783197b` |
 | 4.8.0 | 23 | `fbcb15ec…` | 30,127,088 | `fd41b05` |
 | 4.8.1 | 24 | `4e73e636…` | 30,127,088 | `d494a22` |
-| **4.9.0** | 25 | `d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f` | 30159856 | see `git log` |
+| 4.9.0 | 25 | `d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f` | 30159856 | see `git log` |
