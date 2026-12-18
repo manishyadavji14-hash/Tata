@@ -610,9 +610,9 @@ private fun PathCard(vm: AppViewModel, r: ChartResult, n: Int, p: JourneyPath, o
         if (p.whole) OutlinePill("⚑ ${t("Destination reached")}", Brand.green)
         Spacer(Modifier.height(12.dp))
         val savedMsg = t("Saved to Trips → My routes")
-        Button(
+        OutlinedButton(
             onClick = { vm.saveRoute(r, p); Toast.makeText(ctx, savedMsg, Toast.LENGTH_SHORT).show() },
-            modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(12.dp), colors = solidButton(Brand.blue),
+            modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp),
         ) { Icon(Icons.Default.Bookmark, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Save as my route"), fontWeight = FontWeight.Bold) }
     }
 }

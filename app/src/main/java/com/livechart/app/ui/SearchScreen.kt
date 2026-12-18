@@ -141,19 +141,11 @@ fun SearchScreen(vm: AppViewModel, onSavedCharts: (() -> Unit)? = null, onAllTra
         val ctx = androidx.compose.ui.platform.LocalContext.current
         ComfortCard(ComfortPrefs.current, { ComfortPrefs.update(ctx, it) }, showClasses = false, showWhole = false)
 
-        Button(
-            onClick = { vm.search() },
-            enabled = !vm.loading && schedule != null && bIdx >= 0 && dIdx > bIdx,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) {
-            if (vm.loading) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                Spacer(Modifier.size(10.dp))
-                Text(vm.progress.ifBlank { "Loading…" })
-            } else {
-                Text(t("Find vacant seats"))
-            }
-        }
+        // The screen's one main action, in the app's orange.
+        PrimaryCta(
+            if (vm.loading) vm.progress.ifBlank { "Loading…" } else t("Find vacant seats"), null,
+            onClick = { vm.search() }, enabled = schedule != null && bIdx >= 0 && dIdx > bIdx, loading = vm.loading,
+        )
 
         androidx.compose.material3.OutlinedButton(onClick = { onAllTrains() }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
             Icon(Icons.Default.Search, null); Spacer(Modifier.size(8.dp)); Text(t("Search all trains between two stations"))

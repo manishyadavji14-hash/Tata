@@ -199,11 +199,11 @@ fun TteDialog(vm: AppViewModel, r: ChartResult, onDismiss: () -> Unit) {
 fun ChartInsights(vm: AppViewModel, r: ChartResult, onBerth: (String, String, Int) -> Unit, onClass: (String) -> Unit) {
     var tte by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(onClick = { tte = true }, colors = solidButton(Brand.navy), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { tte = true }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Badge, null); Spacer(Modifier.width(8.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(t("Show the TTE"), fontWeight = FontWeight.Bold)
-                Text(t("Free berths in big text, in English and Hindi"), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+                Text(t("Free berths in big text, in English and Hindi"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         ChartChangeCard(r, onBerth)

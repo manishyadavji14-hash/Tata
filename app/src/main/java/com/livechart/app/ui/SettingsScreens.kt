@@ -113,6 +113,21 @@ fun SettingsScreen(nav: MainViewModel) {
                     }
                 }
             }
+            Card {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Aa", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Spacer(Modifier.size(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t("Text size"), fontWeight = FontWeight.SemiBold)
+                        Text(t("Bigger text everywhere in the app"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1f to t("Normal"), 1.15f to t("Large"), 1.3f to t("Extra large")).forEach { (v, label) ->
+                        FilterChip(selected = kotlin.math.abs(nav.textScale - v) < 0.01f, onClick = { nav.changeTextScale(v) }, label = { Text(label) })
+                    }
+                }
+            }
             Section(t("SUPPORT"))
             Card {
                 SettingRow(Icons.Default.Share, t("Share App"), t("Share Livechart with friends and family")) {

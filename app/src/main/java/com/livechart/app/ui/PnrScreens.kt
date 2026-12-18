@@ -124,13 +124,11 @@ fun PnrTab(nav: MainViewModel, chart: AppViewModel) {
                 modifier = Modifier.weight(1f),
             )
         }
-        Button(onClick = {
+        PrimaryCta(t("Check PNR"), null, loading = vm.loading, onClick = {
             vm.check { r ->
                 nav.saveTrip(SavedTrip(r.pnr, r.trainNo, r.trainName, r.journeyDate, r.boarding, r.upto, r.cls, r.passengers.joinToString { it.current }, System.currentTimeMillis()))
             }
-        }, enabled = !vm.loading, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            if (vm.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text(t("Check PNR"))
-        }
+        })
         vm.error?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Text(t(it), Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
@@ -181,7 +179,7 @@ private fun PnrResultCard(r: PnrStatus, nav: MainViewModel, chart: AppViewModel,
             }
             HorizontalDivider()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                OutlinedButton(onClick = {
                     chart.prefill(r.trainNo, r.boarding, r.upto, parsePnrDate(r.journeyDate), r.cls, autoSearch = true)
                     nav.goTab(Tab.Seats)
                 }) { Text(t("Find vacant seats")) }

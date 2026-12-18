@@ -6,7 +6,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +40,10 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Cleaner screens: search forms, chart status, Home extras and Settings fold into one line until you tap",
+    "Details slide up from the bottom; screens show their layout at once while data loads",
+    "Train map groups crowded trains into bubbles and draws only what is in view",
+    "Text size setting, one main orange button per screen, and smooth screen changes",
     "Special trains on your route, with a Currently running filter and the date they run",
     "Chart 2 alert: which berths freed up or were taken since chart 1",
     "Journey day: one notification with platform, delay and where to stand, and a platform change alert",
@@ -161,9 +169,12 @@ fun AboutScreen(nav: MainViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BackgroundSettingsCard(nav: MainViewModel) {
-    Card {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t("Background checks"), fontWeight = FontWeight.SemiBold)
+    var open by rememberFold(null, false)
+    val modeLabel = when (nav.bgMode) { "saver" -> t("Battery saver (hourly)"); "journeys" -> t("Only near a journey"); else -> t("Every 15 min") }
+    Card(onClick = { if (!open) open = true }) {
+        Column(Modifier.padding(14.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FoldHeader(t("Background checks"), modeLabel + " · " + t("Journey day notification") + ": " + (if (nav.journeyDay) t("On") else t("Off")), open) { open = !open }
+            if (open) {
             Text(t("Chart alerts, seat watches, PNR follow-up and journey reminders run in the background."), style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("normal" to t("Every 15 min"), "saver" to t("Battery saver (hourly)"), "journeys" to t("Only near a journey")).forEach { (m, label) ->
@@ -186,7 +197,19 @@ fun BackgroundSettingsCard(nav: MainViewModel) {
                 }
                 Switch(checked = nav.journeyDay, onCheckedChange = { nav.changeJourneyDay(it) })
             }
+            }
         }
+    }
+}
+
+@Composable
+private fun FoldHeader(title: String, summary: String, open: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            if (!open) Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
     }
 }
 
@@ -206,21 +229,24 @@ fun BackupCard(nav: MainViewModel) {
             Toast.makeText(ctx, if (ok) saved else notSaved, Toast.LENGTH_SHORT).show()
         }
     }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val text = Backup.read(ctx, uri)
             val sum = text?.let { Backup.summary(it) }
             if (text == null || sum == null) Toast.makeText(ctx, bad, Toast.LENGTH_LONG).show() else pending = uri to text
         }
     }
-    Card {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t("Backup and restore"), fontWeight = FontWeight.SemiBold)
+    var open by rememberFold(null, false)
+    Card(onClick = { if (!open) open = true }) {
+        Column(Modifier.padding(14.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FoldHeader(t("Backup and restore"), t("Save everything to one file, or bring it back"), open) { open = !open }
+            if (open) {
             Text(t("Saved PNRs, seat searches and alerts, seat watches, routes, alarms, recent searches, comfort choice and settings in one file. Keep it in Drive or send it to yourself."),
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { save.launch("livechart-backup-${todayIst()}.json") }, Modifier.weight(1f)) { Text(t("Save backup")) }
-                OutlinedButton(onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) }, Modifier.weight(1f)) { Text(t("Restore")) }
+                OutlinedButton(onClick = { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) }, Modifier.weight(1f)) { Text(t("Restore")) }
+            }
             }
         }
     }

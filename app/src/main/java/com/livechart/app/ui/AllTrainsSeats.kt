@@ -573,6 +573,8 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
     }
     var pick by remember { mutableStateOf<String?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
+    // The search form folds into one line once trains are listed, so the trains start near the top.
+    var formOpen by rememberSaveable { mutableStateOf(vm.trains.isEmpty()) }
     var hit by remember { mutableStateOf<Pair<TrainSeats, BerthHit>?>(null) }
     val comfort = ComfortPrefs.current
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
@@ -593,7 +595,22 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
             Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            if (!formOpen && vm.trains.isNotEmpty()) item {
+                val win = windows.firstOrNull { it.second == vm.window }?.first ?: "Any time"
+                SectionCard(onClick = { formOpen = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🔎", fontSize = 18.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${vm.from?.first.orEmpty()} → ${vm.to?.first.orEmpty()}", fontWeight = FontWeight.Bold)
+                            Text("${dayLabelOf(vm.date.toString())} · ${t(win)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(t("Change"), color = Brand.blue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Default.ExpandMore, null, tint = Brand.blue)
+                    }
+                }
+            }
+            if (formOpen || vm.trains.isEmpty()) item {
                 SectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -616,12 +633,15 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
                         val f = vm.from; val tt = vm.to
                         if (f != null && tt != null) nav.rememberRoute(f, tt)
                         vm.findTrains()
+                        formOpen = false
                     })
                 }
             }
             // Before checking: which seats are worth reading at all.
             item { ComfortCard(comfort, { vm.changeComfort(it) }, showClasses = true) }
             vm.error?.let { e -> item { SectionCard { Text(t(e), color = MaterialTheme.colorScheme.error) } } }
+            // The list is on its way: placeholder cards in its place.
+            if (vm.listing) item { SkeletonCards(4) }
             // No direct seat (or no direct train): two trains with a change at a junction.
             val f0 = vm.from; val t0 = vm.to
             if (f0 != null && t0 != null && !vm.listing && (vm.trains.isNotEmpty() || vm.error != null)) item {
@@ -1017,13 +1037,16 @@ private fun BerthHitChip(h: BerthHit, onClick: () -> Unit) {
 
 /** One berth: where it is, from where to where it is free, its quota, and a way to the full chart. */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun BerthHitDialog(ts: TrainSeats, h: BerthHit, onOpen: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { BerthAvatar(h.code, if (h.whole) FreeTint else PartTint) },
-        title = { Text("${h.coach} · ${t("Berth")} ${h.no} · ${t(berthName(h.code))}", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // A bottom sheet: one hand, swipe down to close.
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BerthAvatar(h.code, if (h.whole) FreeTint else PartTint)
+                    Spacer(Modifier.width(12.dp))
+                    Text("${h.coach} · ${t("Berth")} ${h.no} · ${t(berthName(h.code))}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                }
                 Text("${t(className(h.cls))} · ${ts.train.number} ${ts.train.name.toTitleCase()}", style = MaterialTheme.typography.bodyMedium)
                 OutlinePill(if (h.whole) t("Free the whole way") else t("Free part of the way"), if (h.whole) FreeTint else PartTint)
                 h.stretches.forEach { (a, b) -> Text("${t("Free")}: $a → $b", fontWeight = FontWeight.SemiBold) }
@@ -1032,9 +1055,7 @@ private fun BerthHitDialog(ts: TrainSeats, h: BerthHit, onOpen: () -> Unit, onDi
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                 )
                 Text(t("The TTE allots vacant berths. Show this to the TTE and ask before sitting."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PrimaryCta(t("Open full chart"), null, onClick = onOpen, modifier = Modifier.padding(top = 6.dp))
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Close")) } },
-        confirmButton = { TextButton(onClick = onOpen) { Text(t("Open full chart"), fontWeight = FontWeight.Bold) } },
-    )
+    }
 }

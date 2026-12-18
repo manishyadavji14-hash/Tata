@@ -202,6 +202,28 @@ private fun trainIcon(ctx: Context, no: String, kind: TrainKind, dot: Int, body:
     return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
 }
 
+/** A round bubble with the number of trains grouped there. */
+private fun clusterIcon(ctx: Context, n: Int): BitmapDrawable {
+    val key = "cluster|$n"
+    iconCache[key]?.let { return it }
+    val d = ctx.resources.displayMetrics.density
+    val sz = ((if (n >= 20) 44 else 36) * d).toInt()
+    val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+    val cv = ACanvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val r = sz / 2f
+    p.color = 0x552F5BEA
+    cv.drawCircle(r, r, r, p)
+    p.color = 0xFF2F5BEA.toInt()
+    cv.drawCircle(r, r, r * 0.78f, p)
+    p.color = android.graphics.Color.WHITE
+    p.typeface = Typeface.DEFAULT_BOLD
+    p.textSize = 13 * d
+    p.textAlign = Paint.Align.CENTER
+    cv.drawText("$n", r, r + 4.5f * d, p)
+    return BitmapDrawable(ctx.resources, bmp).also { iconCache[key] = it }
+}
+
 /** Dark top bar and overlays over the light map, as on a navigation app. */
 @Composable
 fun MapScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Map) {
@@ -258,12 +280,15 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
     }
     // Small train badges when zoomed out. Changes only when the zoom crosses the line, not on every frame.
     var compact by remember { mutableStateOf(mapView.zoomLevelDouble < 7.5) }
+    // Whole zoom steps, for grouping crowded trains; changes only when a step is crossed.
+    var zoomStep by remember { mutableIntStateOf(mapView.zoomLevelDouble.toInt()) }
     // Report the visible area whenever the map moves or zooms, and when fingers touch or leave it.
     DisposableEffect(mapView) {
         fun report(first: Boolean = false) {
             val bb = mapView.boundingBox
             val z = mapView.zoomLevelDouble
             if ((z < 7.5) != compact) compact = z < 7.5
+            if (z.toInt() != zoomStep) zoomStep = z.toInt()
             vm.onViewport(Viewport(bb.latSouth, bb.latNorth, bb.lonWest, bb.lonEast, z), first)
         }
         val l = object : org.osmdroid.events.MapListener {
@@ -297,7 +322,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
     // Redraw the map only when what is drawn changes (new positions every 20 s, a selection, a layer switch),
     // never on every frame of a pan or zoom.
     val trainMarkers = remember { HashMap<String, Marker>() }
-    LaunchedEffect(vm.trains, selected, vm.routes, nav.favourites, satellite, rails, selectedStop, myLoc, compact, vm.sameRoute) {
+    LaunchedEffect(vm.trains, selected, vm.routes, nav.favourites, satellite, rails, selectedStop, myLoc, compact, vm.sameRoute, zoomStep) {
         val mv = mapView
         val wanted = if (satellite) SATELLITE else TileSourceFactory.MAPNIK
         if (mv.tileProvider.tileSource.name() != wanted.name()) mv.setTileSource(wanted)
@@ -332,9 +357,36 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                 })
             }
         }
+        // Only trains in (or just around) the visible area are drawn, which keeps older phones smooth.
+        val bb = mv.boundingBox
+        val padLat = (bb.latNorth - bb.latSouth) * 0.3
+        val padLon = (bb.lonEast - bb.lonWest) * 0.3
+        val visible = vm.trains.filter {
+            it.trainNo == selected || (it.lat in (bb.latSouth - padLat)..(bb.latNorth + padLat) && it.lon in (bb.lonWest - padLon)..(bb.lonEast + padLon))
+        }
+        // Zoomed out, trains close together become one bubble with a count (the selected train, favourites and the
+        // same-route view are never grouped). Tapping a bubble zooms in on it.
+        val grouped = HashSet<String>()
+        if (zoomStep < 8 && vm.sameRoute == null) {
+            val cell = 360.0 / Math.pow(2.0, zoomStep.toDouble()) / 5
+            visible.filter { it.trainNo != selected && it.trainNo !in nav.favourites }
+                .groupBy { Math.floor(it.lat / cell).toInt() to Math.floor(it.lon / cell).toInt() }
+                .values.filter { it.size >= 3 }
+                .forEach { g ->
+                    grouped += g.map { it.trainNo }
+                    val lat = g.map { it.lat }.average(); val lon = g.map { it.lon }.average()
+                    mv.overlays.add(Marker(mv).apply {
+                        position = GeoPoint(lat, lon)
+                        icon = clusterIcon(ctx, g.size)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        infoWindow = null
+                        setOnMarkerClickListener { _, _ -> mv.controller.animateTo(GeoPoint(lat, lon), (zoomStep + 2).toDouble(), 400L); true }
+                    })
+                }
+        }
         // Favourites and the selected train are drawn last so they sit on top.
         val shown = HashSet<String>()
-        vm.trains.sortedBy { (if (it.trainNo == selected) 2 else 0) + (if (it.trainNo in nav.favourites) 1 else 0) }.forEach { tr ->
+        visible.filter { it.trainNo !in grouped }.sortedBy { (if (it.trainNo == selected) 2 else 0) + (if (it.trainNo in nav.favourites) 1 else 0) }.forEach { tr ->
             shown += tr.trainNo
             // Markers are kept and moved, not rebuilt, so a refresh does not stutter.
             val m = trainMarkers.getOrPut(tr.trainNo) { Marker(mv).apply { setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); infoWindow = null } }

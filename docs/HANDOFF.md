@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.7.1** (versionCode 22), 16 Dec 2026 (map clean-up; see "4.7.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.8.0** (versionCode 23), 16 Dec 2026 (clean UI pass; see "4.8" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -202,6 +202,17 @@ Checked with temporary JVM tests: run status from NTES runs, connection timing (
 
 User feedback: map panels covered the map and could not be folded. Now in `MapScreen.kt`: the filter and layer toggles fold into one pill ("All trains · Normal + Rail lines"), opened on tap and closed after any choice; the same-route card is a one-line `SameRouteChip`; the train card is compact by default (`full` / tap to expand); the legend is behind an ⓘ button (`MapLegend`), with a one-line OSM credit kept on screen. Touching the map closes every open panel and shrinks the card.
 
+## 4.8: clean, smooth, fast UI (ideas 1-5 and 7-9; 6, the separate AI download, was not wanted)
+
+- `ui/UiKit.kt`: `FoldCard`, `rememberFold(key)` (open state kept in prefs `ui`), `SkeletonBox`, `SkeletonCards`, `SkeletonRows`.
+- Folding: all-trains search form folds to "CNB → NDLS · Today · Any time" after Find trains; `ChartStatusCard` is one line until tapped (SourceCard still shows when a newer chart is loading, a check failed, offline, or only some classes were read); Home's Chart coming up, Saved charts and Recent stations sit in one "More" `FoldCard`; Settings → Background and Backup fold.
+- Bottom sheets: all-trains berth details (`BerthHitDialog`) and live-status stop actions are `ModalBottomSheet`s.
+- Placeholders instead of spinners: live status, station board, all-trains list, special trains on a route.
+- Map: only trains within the view (+30%) are drawn; below zoom 8, groups of 3+ nearby trains become a count bubble (`clusterIcon`), tap zooms in. Selected, favourites and the same-route view are never grouped.
+- Buttons: one orange `PrimaryCta` for the main action (Seats search, Check PNR, berth sheet); secondary actions outlined (Save as my route, Show the TTE, PNR Find vacant seats).
+- Text size: Settings → Text size (Normal 1.0, Large 1.15, Extra large 1.3) multiplies the font scale in `MainActivity` (`LocalStore.textScale`).
+- Transitions: `AppRoot` wraps screens in `AnimatedContent` (fade + 10% slide, direction by stack depth) and tabs in `Crossfade`.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -214,4 +225,5 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 | 4.5.0 | 19 | `21c22e35…` | 29,979,536 | `0557a34` |
 | 4.6.0 | 20 | `90cd4107…` | 30,028,688 | `019199b` |
 | 4.7.0 | 21 | `a9f30791…` | 30,094,320 | `ad07941` |
-| **4.7.1** | 22 | `da6e8673194860d25aac4fc4b0755d92b2fb9ff7815092864814c880ada367b7` | 30,110,704 | see `git log` |
+| 4.7.1 | 22 | `da6e8673…` | 30,110,704 | `783197b` |
+| **4.8.0** | 23 | `fbcb15ec7b1b913760cfd86936e9a4463def46f4146821c76d1a93b4efe55967` | 30,127,088 | see `git log` |

@@ -2,6 +2,7 @@ package com.livechart.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -72,7 +73,20 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
     CompositionLocalProvider(LocalHindi provides nav.hindi) {
         BackHandler(enabled = nav.stack.isNotEmpty() || nav.tab != Tab.Home) { nav.back() }
         Box(Modifier.fillMaxSize()) {
-            when (val top = nav.stack.lastOrNull()) {
+            // Opening a screen slides it in a little from the right; Back slides the other way. Short, so it never feels slow.
+            val depth = nav.stack.size
+            androidx.compose.animation.AnimatedContent(
+                targetState = nav.stack.lastOrNull() to depth,
+                contentKey = { (r, d) -> "$d|$r" },
+                transitionSpec = {
+                    val forward = targetState.second >= initialState.second
+                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(220)) { w -> if (forward) w / 10 else -w / 10 }) togetherWith
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                },
+                label = "screens",
+            ) { (top, _) ->
+            when (top) {
                 is Route.Live -> LiveStatusScreen(nav, chart, top)
                 is Route.Board -> StationBoardScreen(nav, top)
                 is Route.Between -> FindTrainsScreen(nav, top)
@@ -89,6 +103,7 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
                 is Route.About -> AboutScreen(nav)
                 is Route.OneChange -> OneChangeScreen(nav, chart, top)
                 null -> Tabs(nav, chart)
+            }
             }
             ScanBanner(nav, chart, allTrains, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 88.dp))
         }
@@ -121,7 +136,8 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
         }
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (nav.tab) {
+            androidx.compose.animation.Crossfade(nav.tab, animationSpec = androidx.compose.animation.core.tween(160), label = "tabs") { tab ->
+            when (tab) {
                 Tab.Home -> HomeScreen(nav, chart)
                 Tab.Live -> LiveTab(nav, chart)
                 Tab.Seats -> {
@@ -147,6 +163,7 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
                 }
                 Tab.Pnr -> PnrTab(nav, chart)
                 Tab.Trips -> TripsTab(nav, chart)
+            }
             }
         }
     }

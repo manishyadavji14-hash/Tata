@@ -194,12 +194,23 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             // The next trip: live position, platform, chart and seats in one card.
             NextJourneyCard(nav, chart)
 
-            // Chart coming up
+            // Chart coming up, saved charts and recent stations fold into one "More" block, so Home stays short.
             val upcoming = nav.journeys.filter { it.srcDepartureMs == 0L || System.currentTimeMillis() < it.srcDepartureMs + 30 * 3600_000L }
-            if (upcoming.isNotEmpty()) ChartComingCard(upcoming.take(5), nav, chart)
-
-            // Charts kept on the phone open without internet.
-            SavedChartsEntry(nav)
+            var more by rememberFold("homeMore", default = false)
+            val savedN = remember(nav.journeys) { runCatching { ChartCache.count(chart.getApplication()) }.getOrDefault(0) }
+            val parts = listOfNotNull(
+                upcoming.size.takeIf { it > 0 }?.let { t("{0} charts coming up").withArgs("$it") },
+                savedN.takeIf { it > 0 }?.let { t("{0} saved charts").withArgs("$it") },
+                recentStations.size.takeIf { it > 0 }?.let { t("{0} recent stations").withArgs("$it") },
+            )
+            if (parts.isNotEmpty()) FoldCard("🗂️", t("More"), parts.joinToString(" · "), more, { more = !more }) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (upcoming.isNotEmpty()) ChartComingCard(upcoming.take(5), nav, chart)
+                    // Charts kept on the phone open without internet.
+                    SavedChartsEntry(nav)
+                    if (recentStations.isNotEmpty()) RecentStationsRow(nav, recentStations)
+                }
+            }
 
             // Recently viewed trains, one tap back to their live status
             if (recentTrains.isNotEmpty()) {
@@ -208,29 +219,6 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 4.dp)) {
                         items(recentTrains, key = { it.a }) { r ->
                             RecentTrainCard(r, onOpen = { nav.open(Route.Live(r.a)) }, onRemove = { nav.removeSearch(r) })
-                        }
-                    }
-                }
-            }
-
-            // Recent stations: one tap opens the live station board
-            if (recentStations.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionTitle(t("Recent stations"), t("Clear")) { nav.clearSearches("station") }
-                    val tints = listOf(Brand.lavender, Brand.teal, Brand.blue, Brand.peach)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        recentStations.take(12).forEachIndexed { i, s ->
-                            val c = tints[i % tints.size]
-                            Surface(
-                                onClick = { nav.open(Route.Board(s.code, s.name, nav.boardHours)) }, shape = RoundedCornerShape(12.dp),
-                                color = soft(c, 0.10f), border = BorderStroke(1.dp, c.copy(alpha = 0.3f)),
-                            ) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.LocationOn, null, Modifier.size(16.dp), tint = c)
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("${s.code} · ${(StationDb.name(s.code) ?: s.name).toTitleCase()}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                }
-                            }
                         }
                     }
                 }
@@ -386,5 +374,30 @@ private fun ChartComingRow(j: RecentJourney, nav: MainViewModel, chart: AppViewM
             }
         }
         IconButton(onClick = { nav.removeJourney(j) }) { Icon(Icons.Default.Close, t("Remove"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+
+/** Recent stations: one tap opens the live station board. */
+@Composable
+private fun RecentStationsRow(nav: MainViewModel, recentStations: List<NtesStation>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(t("Recent stations"), t("Clear")) { nav.clearSearches("station") }
+        val tints = listOf(Brand.lavender, Brand.teal, Brand.blue, Brand.peach)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            recentStations.take(12).forEachIndexed { i, s ->
+                val c = tints[i % tints.size]
+                Surface(
+                    onClick = { nav.open(Route.Board(s.code, s.name, nav.boardHours)) }, shape = RoundedCornerShape(12.dp),
+                    color = soft(c, 0.10f), border = BorderStroke(1.dp, c.copy(alpha = 0.3f)),
+                ) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, null, Modifier.size(16.dp), tint = c)
+                        Spacer(Modifier.width(5.dp))
+                        Text("${s.code} · ${(StationDb.name(s.code) ?: s.name).toTitleCase()}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }

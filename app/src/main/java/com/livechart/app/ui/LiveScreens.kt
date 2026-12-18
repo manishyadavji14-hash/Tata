@@ -69,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -244,7 +245,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                 if (s != null && s.savedAt > 0) OfflineBanner(s.savedAt, Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 if (s != null && est != null) NowCard(s, est, probably = remember(s, est, vm.route, tick) { com.livechart.app.data.PassingTimes.probablyPassed(s, est, vm.route) })
                 if (speedOn) TrainSpeedCard(gps, useGps, gpsFix?.offRouteKm, onGps = { useGps = it }) { speedOn = false; useGps = false }
-                if (vm.loading && s == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (vm.loading && s == null) SkeletonRows(9)
                 vm.error?.let { Text(t(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 val named = remember(vm.route, vm.extraNames) { vm.route.mapValues { (_, v) -> vm.extraNames[v.first]?.let { n -> v.first to n } ?: v } }
                 val probably = remember(s, est, named, tick) { if (s != null && est != null) com.livechart.app.data.PassingTimes.probablyPassed(s, est, named) else null }
@@ -265,11 +266,9 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
         ) { coachAt = null }
     }
     stopAction?.let { stop ->
-        AlertDialog(
-            onDismissRequest = { stopAction = null },
-            title = { Text("${stop.name} (${stop.code})") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ModalBottomSheet(onDismissRequest = { stopAction = null }) {
+                Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${stop.name} (${stop.code})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
                     TextButton(onClick = {
                         stopAction = null
                         nav.alarmDraft = StationAlarm(route.trainNo, vm.trainName, vm.startDate, stop.code, stop.name, 15)
@@ -279,9 +278,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     TextButton(onClick = { stopAction = null; openDirections(ctx, stop.name) }) { Icon(Icons.Default.Directions, null); Spacer(Modifier.size(8.dp)); Text(t("Get directions")) }
                     if (stop.coachPosition.isNotEmpty()) TextButton(onClick = { stopAction = null; coachAt = stop }) { Icon(Icons.Default.ViewWeek, null); Spacer(Modifier.size(8.dp)); Text(t("Coach position here")) }
                 }
-            },
-            confirmButton = { TextButton(onClick = { stopAction = null }) { Text(t("Close")) } },
-        )
+        }
     }
 
 

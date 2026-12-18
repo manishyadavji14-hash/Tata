@@ -86,7 +86,11 @@ class MainActivity : ComponentActivity() {
                         Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(strip),
                     )
                     Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        AppRoot(nav, chart)
+                        // "Text size" in Settings scales all text on top of the phone's own font size.
+                        val base = androidx.compose.ui.platform.LocalDensity.current
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(base.density, base.fontScale * nav.textScale),
+                        ) { AppRoot(nav, chart) }
                     }
                 }
             }

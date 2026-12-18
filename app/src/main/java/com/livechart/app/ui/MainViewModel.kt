@@ -138,6 +138,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var journeyDay by mutableStateOf(store.journeyDay)
         private set
+    var textScale by mutableStateOf(store.textScale)
+        private set
+
+    fun changeTextScale(v: Float) {
+        textScale = v
+        store.textScale = v
+    }
     var bgMode by mutableStateOf(store.bgMode)
         private set
 
@@ -161,6 +168,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         reminders = store.journeyReminders
         journeyDay = store.journeyDay
         bgMode = store.bgMode
+        textScale = store.textScale
         favourites = store.favourites
         boardAt = store.boardAt; boardTo = store.boardTo; boardHours = store.boardHours
         reload()

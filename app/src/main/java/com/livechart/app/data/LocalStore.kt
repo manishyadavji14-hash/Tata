@@ -127,6 +127,11 @@ class LocalStore(context: Context) {
         get() = p.getBoolean("journeyDay", true)
         set(v) = p.edit().putBoolean("journeyDay", v).apply()
 
+    /** Text size: 1.0 normal, 1.15 large, 1.3 extra large (on top of the phone's own setting). */
+    var textScale: Float
+        get() = p.getFloat("textScale", 1f)
+        set(v) = p.edit().putFloat("textScale", v).apply()
+
     /** Background checks: "normal" (every 15 min), "saver" (every hour) or "journeys" (only near a journey). */
     var bgMode: String
         get() = p.getString("bgMode", "normal") ?: "normal"

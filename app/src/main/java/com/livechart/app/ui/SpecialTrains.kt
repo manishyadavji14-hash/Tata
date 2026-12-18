@@ -234,6 +234,7 @@ fun SpecialTrainsScreen(nav: MainViewModel, chart: AppViewModel) {
                     }
                 }
                 val list = vm.route
+                if (vm.routeLoading) item { SkeletonCards(3) }
                 vm.routeError?.let { e -> item { Text(t(e).withArgs(vm.from?.first.orEmpty(), vm.to?.first.orEmpty()), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp)) } }
                 if (list != null) {
                     val shown = list.filter { tr ->

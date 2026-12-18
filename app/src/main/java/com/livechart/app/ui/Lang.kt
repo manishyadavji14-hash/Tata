@@ -722,5 +722,21 @@ By using Livechart you agree that:
         "Map key" to "मैप संकेत",
         "Less" to "कम",
         "More" to "और",
+        // 4.8: clean UI
+        "Bigger text everywhere in the app" to "पूरे ऐप में बड़े अक्षर",
+        "Extra large" to "बहुत बड़ा",
+        "Large" to "बड़ा",
+        "On" to "चालू",
+        "Open" to "खोलें",
+        "Save everything to one file, or bring it back" to "सब कुछ एक फ़ाइल में सहेजें, या वापस लाएँ",
+        "Tap for details and Rescan" to "जानकारी और फिर से पढ़ने के लिए टैप करें",
+        "Text size" to "अक्षरों का आकार",
+        "{0} charts coming up" to "{0} चार्ट आने वाले",
+        "{0} recent stations" to "{0} हाल के स्टेशन",
+        "{0} saved charts" to "{0} सहेजे चार्ट",
+        "Cleaner screens: search forms, chart status, Home extras and Settings fold into one line until you tap" to "साफ़ स्क्रीन: खोज फ़ॉर्म, चार्ट स्टेटस, होम की बाकी चीज़ें और सेटिंग टैप करने तक एक लाइन में",
+        "Details slide up from the bottom; screens show their layout at once while data loads" to "जानकारी नीचे से ऊपर आती है; डेटा लोड होते समय स्क्रीन तुरंत दिखती है",
+        "Train map groups crowded trains into bubbles and draws only what is in view" to "ट्रेन मैप पास-पास की ट्रेनों को गोले में दिखाता है और केवल दिख रहा हिस्सा बनाता है",
+        "Text size setting, one main orange button per screen, and smooth screen changes" to "अक्षर आकार सेटिंग, हर स्क्रीन पर एक मुख्य नारंगी बटन, और स्मूद स्क्रीन बदलाव",
     )
 }

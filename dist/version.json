@@ -1,12 +1,12 @@
 {
-  "versionCode": 22,
-  "versionName": "4.7.1",
+  "versionCode": 23,
+  "versionName": "4.8.0",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "da6e8673194860d25aac4fc4b0755d92b2fb9ff7815092864814c880ada367b7",
-  "size": 30110704,
+  "sha256": "fbcb15ec7b1b913760cfd86936e9a4463def46f4146821c76d1a93b4efe55967",
+  "size": 30127088,
   "notes": [
-    "Cleaner train map: options fold into one small pill and close after a choice",
-    "Smaller train card (tap for more), map key behind the i button",
-    "Panels close by themselves when you touch the map"
+    "Cleaner screens: forms, chart status and Home extras fold into one line",
+    "Details slide up from the bottom, layouts show at once while loading",
+    "Faster map with grouped trains, text size setting, smooth transitions"
   ]
 }

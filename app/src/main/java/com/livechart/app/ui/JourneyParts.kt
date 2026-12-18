@@ -1,5 +1,6 @@
 package com.livechart.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +17,8 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.border
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -107,10 +110,14 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
     val c = r.composition
     val latest = if (c.chartTwoDate != null) 2 else 1
     val second = r.chartType == 2
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // One line by default (which chart, when it was read); tap for the explanation, chart switch and Rescan.
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val src = vm.source
+    val urgent = src != null && src.check in setOf(ChartCheck.NewerLoading, ChartCheck.NewerFailed, ChartCheck.CheckFailed, ChartCheck.Offline, ChartCheck.Checking)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.animateContentSize()) {
         // Which chart the results come from.
         val col = if (second) Brand.green else Brand.amber
-        Surface(color = soft(col, 0.12f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, col.copy(alpha = 0.3f))) {
+        Surface(onClick = { open = !open }, color = soft(col, 0.12f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, col.copy(alpha = 0.3f))) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (second) Icons.Default.CheckCircle else Icons.Default.Info, null, tint = col)
                 Spacer(Modifier.width(10.dp))
@@ -119,7 +126,11 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
                         if (second) "${t("Chart 2 prepared")} · ${hhmm(c.chartTwoDate)}" else "${t("Chart 1 prepared")} · ${hhmm(c.chartOneDate)}",
                         fontWeight = FontWeight.Bold, color = col,
                     )
-                    Text(
+                    if (!open) Text(
+                        (src?.let { (if (it.saved) t("Saved chart · read {0}") else t("Chart read {0}")).withArgs(clock(it.readAt)) + " · " } ?: "") + t("Tap for details and Rescan"),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    )
+                    if (open) Text(
                         when {
                             second -> t("Verified against the second chart, made about 30 minutes before departure.")
                             c.chartTwoDate == null -> t("Second chart is not prepared yet (usually about 30 minutes before departure). These results are from the first chart; berths can still change.")
@@ -128,11 +139,12 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                IconButton(onClick = onInfo) { Icon(Icons.Default.Info, t("About charts"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (open) IconButton(onClick = onInfo) { Icon(Icons.Default.Info, t("About charts"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.padding(end = 8.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         // What was read and when, plus switching between the two charts.
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (open) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Text(
                     "ℹ️ " + (if (r.coachCharts.isNotEmpty()) "${r.coachCharts.size} ${t("coach charts read")}" else t("class lists only")) +
@@ -143,8 +155,9 @@ fun ChartStatusCard(vm: AppViewModel, r: ChartResult, onInfo: () -> Unit) {
             ChartPill("${t("Chart 1")} · ${hhmm(c.chartOneDate)}", r.chartType == 1, c.chartOneDate != null) { vm.selectChart(1) }
             ChartPill("${t("Chart 2")} · " + (c.chartTwoDate?.let { hhmm(it) } ?: t("not yet")), r.chartType == 2, c.chartTwoDate != null) { vm.selectChart(2) }
         }
-        vm.source?.let { SourceCard(vm, it) }
-        if (!r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."),
+        // A newer chart, a failed check or offline is always shown; the rest only when opened.
+        if (open || urgent || src?.classes != null) src?.let { SourceCard(vm, it) }
+        if (open && !r.usedCoachCharts && latest != r.chartType) Text(t("Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val missing = r.failedClasses + r.failedCoaches.map { it.substringAfter("|") }
         if (missing.isNotEmpty() && !r.scanning) Surface(color = soft(BookedTint, 0.10f), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BookedTint.copy(alpha = 0.3f))) {
