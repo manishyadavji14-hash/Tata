@@ -40,6 +40,8 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Station layout: platforms, foot overbridges, entry and exit gates, and the walk to your platform",
+    "Train map: search any train, show or hide train types, follow a train, swipe up for live status",
     "Saved charts delete themselves once the train reaches your station; long press to delete one",
     "Your 4 recent trains on Home, with live delay and a Seats button",
     "Cleaner screens: search forms, chart status, Home extras and Settings fold into one line until you tap",

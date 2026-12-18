@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Close
@@ -86,6 +87,7 @@ fun StationBoardScreen(nav: MainViewModel, route: Route.Board) {
 
     Scaffold(topBar = {
         BlueTopBar("${vm.stationName.ifEmpty { route.name }} (${route.code})", { nav.back() }) {
+            IconButton(onClick = { nav.open(Route.StationLayout(route.code, vm.stationName.ifEmpty { route.name })) }) { Icon(Icons.Default.Explore, t("Station layout")) }
             IconButton(onClick = { nav.open(Route.Map(station = route.code)) }) { Icon(Icons.Default.Map, t("Map")) }
             IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, t("Refresh")) }
             IconButton(onClick = {

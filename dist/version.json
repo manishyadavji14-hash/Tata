@@ -1,12 +1,12 @@
 {
-  "versionCode": 24,
-  "versionName": "4.8.1",
+  "versionCode": 25,
+  "versionName": "4.9.0",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "4e73e636d4587569636adaf7bd692576b282f787a9d43901116c6fd4c0e8ddca",
-  "size": 30127088,
+  "sha256": "d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f",
+  "size": 30159856,
   "notes": [
-    "Saved charts delete themselves once the train reaches your station",
-    "Long press a saved chart to delete it, or delete all",
-    "Your 4 recent trains on Home with live delay and a Seats button"
+    "Station layout: platforms, foot overbridges, gates and the walk to your platform",
+    "Search any train on the map, show or hide train types, follow a train",
+    "Swipe up on a train card for its live status"
   ]
 }

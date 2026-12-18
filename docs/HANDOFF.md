@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.8.1** (versionCode 24), 17 Dec 2026 (saved-chart clean-up and Home shortcuts; see "4.8.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.9.0** (versionCode 25), 18 Dec 2026 (station layout and map search; see "4.9" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -219,6 +219,12 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 - Saved charts: each row says when it will be deleted; long press opens a bottom sheet with Delete; the top bar has Delete all (with a confirmation). `ChartCache.remove`, `removeAll`.
 - Home: `RecentTrainShortcuts` (2×2 tiles above the planner) with the last 4 trains from viewed trains and seat searches, live delay (`RecentLiveViewModel`), a Seats icon for upcoming journeys, tap for live status, long press removes a viewed train. "See all" goes to the Live tab. The old horizontal "Recently viewed trains" row on Home was replaced by these tiles; the full list is in the Live tab.
 
+## 4.9: station layout, map search, map key, follow, swipe up
+
+- **Station layout** (`data/StationLayout.kt`, `ui/StationLayoutScreen.kt`, `Route.StationLayout(code, name, platform)`): one Overpass API query (overpass-api.de, mirror overpass.kumi.systems) around the station (700 m for platforms and entrances, 450 m for paths and facilities), cached in `filesDir/layouts/<code>.json` for 30 days (stale copy used offline). Draws platforms (labelled from `ref`/`local_ref`/name), foot overbridges, subways, stairs, lifts, escalators, gates (shop doors tagged only `entrance` are dropped unless within 40 m of the station building or 60 m of a platform) and facilities. "Find my way": Dijkstra over footways, bridges, stairs and platforms, densified every 8 m, ways joined within 12 m; a platform is a set of start or goal points. Opened from Home (Station layout tile, services now 3 per row), the station board top bar, a stop in live status (with its platform), and the next-journey quick actions (with the train's platform). Data quality depends on OSM; the screen says so and says when a station is not mapped.
+- **Map**: search bar (trains on the map, every train by number or name via `MapViewModel.track`, which loads a train that is not in view and keeps it shown; stations), map key with the eight `MapCategory` groups, counts, tick to hide (`hidden`, `counts`), Follow (centres on the train and turns the map to its direction; touching the map stops it), swipe up on the train card opens live status, card shows the next 4 stops.
+- **Not built: 3D.** osmdroid only draws flat maps. A tilted 3D map needs MapLibre with vector tiles (for example OpenFreeMap, no key); a 3D train like RailRadar's chase view needs a 3D engine (SceneView/Filament) and models. Both are large changes; told to the user as a possible next step.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -233,4 +239,5 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 | 4.7.0 | 21 | `a9f30791…` | 30,094,320 | `ad07941` |
 | 4.7.1 | 22 | `da6e8673…` | 30,110,704 | `783197b` |
 | 4.8.0 | 23 | `fbcb15ec…` | 30,127,088 | `fd41b05` |
-| **4.8.1** | 24 | `4e73e636d4587569636adaf7bd692576b282f787a9d43901116c6fd4c0e8ddca` | 30,127,088 | see `git log` |
+| 4.8.1 | 24 | `4e73e636…` | 30,127,088 | `d494a22` |
+| **4.9.0** | 25 | `d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f` | 30159856 | see `git log` |

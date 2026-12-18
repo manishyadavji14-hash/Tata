@@ -54,6 +54,34 @@ enum class TrainKind(val short: String, val label: String, val emoji: String) {
     }
 }
 
+/** Groups for the map key, where each group can be hidden. The marker colour comes from [kind]. */
+enum class MapCategory(val label: String, val kind: TrainKind) {
+    VandeBharat("Vande Bharat", TrainKind.VandeBharat),
+    Premium("Rajdhani / Shatabdi / Duronto", TrainKind.Superfast),
+    Superfast("Superfast", TrainKind.Superfast),
+    Express("Express / Mail", TrainKind.Express),
+    Budget("Garib Rath / Humsafar / Jan Shatabdi", TrainKind.Superfast),
+    Suburban("Suburban / EMU / MEMU", TrainKind.Passenger),
+    Passenger("Passenger", TrainKind.Passenger),
+    Special("Special trains", TrainKind.Express);
+
+    companion object {
+        fun of(t: MapTrain): MapCategory {
+            val n = " ${t.name.uppercase()} "
+            return when {
+                t.kind == TrainKind.VandeBharat -> VandeBharat
+                com.livechart.app.data.TrainAlerts.isSpecial(com.livechart.app.data.TrainListItem(t.trainNo, t.name)) -> Special
+                listOf("JAN SHATABDI", "JANSHATABDI", "GARIB", "HUMSAFAR", "ANTYODAYA", "AMRIT BHARAT").any { it in n } -> Budget
+                listOf("RAJDHANI", "SHATABDI", "DURONTO", "TEJAS", "GATIMAAN").any { it in n } -> Premium
+                listOf("EMU", "MEMU", "DEMU", "LOCAL", "SUBURBAN", "MMTS").any { it in n } -> Suburban
+                t.kind == TrainKind.Passenger -> Passenger
+                t.kind == TrainKind.Superfast -> Superfast
+                else -> Express
+            }
+        }
+    }
+}
+
 /** A train placed on the map. */
 data class MapTrain(
     val trainNo: String,
@@ -124,6 +152,36 @@ class MapViewModel : ViewModel() {
         private set
     /** "all", "fav" or "mine". */
     var filter by mutableStateOf("all")
+    /** Train groups switched off in the map key. */
+    var hidden by mutableStateOf<Set<MapCategory>>(emptySet())
+        private set
+    /** How many trains of each group are on the map (before hiding), for the map key. */
+    var counts by mutableStateOf<Map<MapCategory, Int>>(emptyMap())
+        private set
+    /** Trains found with the map search: always shown, whatever the filter. */
+    private val searched = LinkedHashSet<String>()
+    var searching by mutableStateOf<String?>(null)
+        private set
+
+    fun toggleCategory(c: MapCategory) { hidden = if (c in hidden) hidden - c else hidden + c; publish() }
+    fun showAllCategories(show: Boolean) { hidden = if (show) emptySet() else MapCategory.entries.toSet(); publish() }
+
+    /**
+     * Finds a train by number for the map search: from the cache, else its running instance from NTES.
+     * Returns it once placed (null if it is not running now).
+     */
+    suspend fun track(no: String): MapTrain? {
+        searching = no
+        try {
+            searched += no
+            fetchAll(listOf(no to null), force = statusCache[no] == null)
+            val c = statusCache[no] ?: return null
+            publish()
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { place(c.status, c.at) }
+        } finally {
+            searching = null
+        }
+    }
 
     /** Detailed route (halts + passing stations) per train, loaded when a train is selected. */
     var routes by mutableStateOf<Map<String, List<com.livechart.app.data.GpsTrack.Point>>>(emptyMap())
@@ -163,7 +221,7 @@ class MapViewModel : ViewModel() {
             }
         }
         // Favourites and my trains are always tracked.
-        viewModelScope.launch { fetchAll((favourites + mine).map { it to null }, force = false); publish() }
+        viewModelScope.launch { fetchAll((favourites + mine + searched).map { it to null }, force = false); publish() }
     }
 
     fun stop() { ticker?.cancel(); ticker = null }
@@ -219,7 +277,7 @@ class MapViewModel : ViewModel() {
     private suspend fun refreshVisible() {
         val v = viewport?.grown() ?: return
         val visible = statusCache.values.mapNotNull { c -> place(c.status, c.at)?.takeIf { v.contains(it.lat, it.lon) }?.let { c.status.trainNo to c.status.startDate } }
-        fetchAll(visible + (favourites + mine).map { it to null }, force = true)
+        fetchAll(visible + (favourites + mine + searched).map { it to null }, force = true)
         publish()
         scan(viewport ?: return)
     }
@@ -345,7 +403,10 @@ class MapViewModel : ViewModel() {
                 statusCache.values.mapNotNull { c -> place(c.status, c.at)?.let { m -> m.copy(kind = TrainKind.of(m.trainNo, m.name, types[m.trainNo])) } }
             }
             if (touching) { pendingPublish = true; return@launch }
-            trains = when (f) {
+            val cats = all.associateWith { MapCategory.of(it) }
+            counts = cats.values.groupingBy { it }.eachCount()
+            val hide = hidden
+            val chosen = when (f) {
                 "fav" -> all.filter { it.trainNo in fav }
                 "mine" -> all.filter { it.trainNo in my || it.trainNo in fav }
                 "route" -> if (sr == null) all else all.filter { tr ->
@@ -357,6 +418,9 @@ class MapViewModel : ViewModel() {
                 }
                 else -> all
             }
+            // Hidden groups go away; a train found with the search always stays.
+            trains = chosen.filter { cats[it] !in hide || it.trainNo in searched } +
+                all.filter { it.trainNo in searched && it !in chosen }
         }
     }
 

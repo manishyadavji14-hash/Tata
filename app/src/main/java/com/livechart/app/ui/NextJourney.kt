@@ -284,7 +284,8 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                     CardButton(t("Coach"), Icons.Default.ViewWeek, Brand.lavender, Modifier.weight(1f)) { coachDialog = true }
                 }
                 val hi = LocalHindi.current
-                JourneyActions(nav, JourneyRef(trip.trainNo, trip.trainName, trip.from, trip.to, trip.date, trip.srcDate, trip.cls, hasTicket = trip.pnr != null)) {
+                JourneyActions(nav, JourneyRef(trip.trainNo, trip.trainName, trip.from, trip.to, trip.date, trip.srcDate, trip.cls, hasTicket = trip.pnr != null),
+                    platform = x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }) {
                     shareJourneyText(x, hi)
                 }
             }

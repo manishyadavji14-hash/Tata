@@ -275,6 +275,9 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                         nav.open(Route.Alarms)
                     }) { Icon(Icons.Default.Alarm, null); Spacer(Modifier.size(8.dp)); Text(t("Wake me before this station")) }
                     TextButton(onClick = { stopAction = null; nav.open(Route.Board(stop.code, stop.name, 8)) }) { Icon(Icons.Default.Train, null); Spacer(Modifier.size(8.dp)); Text(t("Live station")) }
+                    TextButton(onClick = { stopAction = null; nav.open(Route.StationLayout(stop.code, stop.name, stop.platform.takeIf { it.isNotBlank() && it != "0" && it != "-" })) }) {
+                        Icon(Icons.Default.Map, null); Spacer(Modifier.size(8.dp)); Text(t("Station layout") + (stop.platform.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { " · PF $it" } ?: ""))
+                    }
                     TextButton(onClick = { stopAction = null; openDirections(ctx, stop.name) }) { Icon(Icons.Default.Directions, null); Spacer(Modifier.size(8.dp)); Text(t("Get directions")) }
                     if (stop.coachPosition.isNotEmpty()) TextButton(onClick = { stopAction = null; coachAt = stop }) { Icon(Icons.Default.ViewWeek, null); Spacer(Modifier.size(8.dp)); Text(t("Coach position here")) }
                 }

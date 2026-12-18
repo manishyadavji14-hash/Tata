@@ -32,7 +32,7 @@ data class JourneyRef(
 
 /** "⏰ Wake me", "⚡ Tatkal", "📤 Share" for a journey. `share` builds the text (live details when known). */
 @Composable
-fun JourneyActions(nav: MainViewModel, j: JourneyRef, share: () -> String) {
+fun JourneyActions(nav: MainViewModel, j: JourneyRef, platform: String? = null, share: () -> String) {
     val ctx = LocalContext.current
     var tatkal by remember { mutableStateOf(false) }
     val alarmOn = nav.alarms.any { it.active && it.trainNo == j.trainNo && it.station == j.to }
@@ -47,6 +47,9 @@ fun JourneyActions(nav: MainViewModel, j: JourneyRef, share: () -> String) {
             else { nav.wakeMe(j.trainNo, j.trainName, sd, j.to); Toast.makeText(ctx, setMsg, Toast.LENGTH_LONG).show() }
         }
         if (!j.hasTicket) ActionPill(if (tatkalOn) "⚡ " + t("Tatkal reminder on") else "⚡ " + t("Tatkal reminder"), Brand.amber, tatkalOn) { tatkal = true }
+        ActionPill("🧭 " + t("Station layout") + (platform?.let { " · PF $it" } ?: ""), Brand.teal, false) {
+            nav.open(Route.StationLayout(j.from, com.livechart.app.data.StationDb.name(j.from) ?: j.from, platform))
+        }
         ActionPill("📤 " + t("Share journey"), Brand.blue, false) { shareText(ctx, share()) }
     }
     if (tatkal) TatkalDialog(j) { tatkal = false }

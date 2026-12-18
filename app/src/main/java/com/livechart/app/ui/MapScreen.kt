@@ -9,6 +9,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -53,7 +59,7 @@ import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
 
 /** Esri World Imagery uses z/y/x tile order. */
-private val SATELLITE = object : OnlineTileSourceBase(
+internal val SATELLITE_TILES = object : OnlineTileSourceBase(
     "EsriWorldImagery", 0, 19, 256, ".jpg",
     arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
     "Imagery © Esri, Maxar, Earthstar Geographics",
@@ -250,7 +256,12 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
     var routeOpen by rememberSaveable { mutableStateOf(false) }
     var legendOpen by rememberSaveable { mutableStateOf(false) }
     var cardFull by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(selected) { selectedStop = null; cardFull = false; selected?.let { vm.loadRoute(it) } }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    // Follow: the map stays on the chosen train and turns so it runs up the screen, like a driver's view.
+    var follow by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val notRunning = t("{0} is not running now. Opening its live status.")
+    LaunchedEffect(selected) { selectedStop = null; cardFull = false; if (selected == null) follow = false; selected?.let { vm.loadRoute(it) } }
     val locate = rememberLocationEnabler()
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
     val myTrains = remember(nav.searches, nav.alarms, nav.journeys) {
@@ -298,7 +309,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
         mapView.addMapListener(l)
         mapView.onTouchChange = { down ->
             vm.onTouch(down)
-            if (down) { optionsOpen = false; routeOpen = false; legendOpen = false; cardFull = false }
+            if (down) { optionsOpen = false; routeOpen = false; legendOpen = false; cardFull = false; follow = false }
         }
         mapView.post { report(first = true) }
         onDispose { mapView.removeMapListener(l); mapView.onTouchChange = null }
@@ -319,12 +330,25 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
         onDispose { lifecycle.removeObserver(obs); mapView.onDetach() }
     }
 
+    LaunchedEffect(follow, selected, vm.trains) {
+        val tr = vm.trains.firstOrNull { it.trainNo == selected }
+        if (!follow || tr == null) { if (!follow && mapView.mapOrientation != 0f) mapView.mapOrientation = 0f; return@LaunchedEffect }
+        val prev = tr.stops.lastOrNull { it.passed }
+        val next = tr.stops.firstOrNull { !it.passed }
+        if (prev != null && next != null) {
+            val dLon = Math.toRadians(next.lon - prev.lon)
+            val la1 = Math.toRadians(prev.lat); val la2 = Math.toRadians(next.lat)
+            val bearing = Math.toDegrees(Math.atan2(Math.sin(dLon) * Math.cos(la2), Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dLon)))
+            mapView.mapOrientation = (-bearing).toFloat()
+        }
+        mapView.controller.animateTo(GeoPoint(tr.lat, tr.lon), maxOf(mapView.zoomLevelDouble, 12.0), 600L)
+    }
     // Redraw the map only when what is drawn changes (new positions every 20 s, a selection, a layer switch),
     // never on every frame of a pan or zoom.
     val trainMarkers = remember { HashMap<String, Marker>() }
     LaunchedEffect(vm.trains, selected, vm.routes, nav.favourites, satellite, rails, selectedStop, myLoc, compact, vm.sameRoute, zoomStep) {
         val mv = mapView
-        val wanted = if (satellite) SATELLITE else TileSourceFactory.MAPNIK
+        val wanted = if (satellite) SATELLITE_TILES else TileSourceFactory.MAPNIK
         if (mv.tileProvider.tileSource.name() != wanted.name()) mv.setTileSource(wanted)
         mv.overlays.clear()
         if (rails) mv.overlays.add(railOverlay)
@@ -423,7 +447,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                 }
             },
             actions = {
-                IconButton(onClick = { pickStation = true }) { Icon(Icons.Default.Search, t("Go to station")) }
+                IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, t("Search train or station")) }
                 IconButton(onClick = { vm.refreshNow() }, enabled = !vm.loading) { Icon(Icons.Default.Refresh, t("Refresh")) }
             },
         )
@@ -482,9 +506,37 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                     val favs = vm.trains.filter { it.trainNo in nav.favourites }.ifEmpty { vm.trains }
                     if (favs.isNotEmpty()) runCatching { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(favs.map { GeoPoint(it.lat, it.lon) }).increaseByScale(1.4f), true, 60) }
                 }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.ZoomOutMap, t("Show all trains")) }
+                if (selected != null) SmallFloatingActionButton(onClick = { follow = !follow }, containerColor = if (follow) Color(0xFF3346B8) else MapFab, contentColor = Color.White,
+                    shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Navigation, t("Follow train")) }
                 SmallFloatingActionButton(onClick = { legendOpen = !legendOpen }, containerColor = if (legendOpen) Color(0xFF3346B8) else MapFab, contentColor = Color.White,
                     shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Info, t("Map key")) }
             }
+
+            // Search: a train by number or name (found and followed even if it is not in view), or a station.
+            if (searchOpen) MapSearchPanel(
+                trainsOnMap = vm.trains, catalog = chart.trainList, searching = vm.searching,
+                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                onTrain = { no ->
+                    searchOpen = false
+                    scope.launch {
+                        val tr = vm.track(no)
+                        if (tr != null) {
+                            selected = no
+                            mapView.controller.animateTo(GeoPoint(tr.lat, tr.lon), 10.0, 700L)
+                        } else {
+                            android.widget.Toast.makeText(ctx, notRunning.withArgs(no), android.widget.Toast.LENGTH_LONG).show()
+                            nav.open(Route.Live(no))
+                        }
+                    }
+                },
+                onStation = { code, name ->
+                    searchOpen = false; selected = null
+                    nav.addSearch(RecentSearch("station", name, "", code, ""))
+                    StationDb.latLon(code)?.let { mapView.controller.animateTo(GeoPoint(it.first, it.second), 13.0, 700L) }
+                },
+                onClose = { searchOpen = false },
+            )
+            LaunchedEffect(Unit) { chart.ensureTrainList() }
 
             // Bottom: progress, selected train, legend
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -518,7 +570,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                     onCenter = { mapView.controller.animateTo(GeoPoint(sel.lat, sel.lon), 12.0, 600L) },
                     onClose = { selected = null },
                 )
-                if (legendOpen) MapLegend(vm.sameRoute != null, satellite, rails) { legendOpen = false }
+                if (legendOpen) MapLegend(vm, vm.sameRoute != null, satellite, rails) { legendOpen = false }
                 // Map data credits stay on screen (required by OpenStreetMap), as one small line.
                 else Text(
                     (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) " · OpenRailwayMap" else "",
@@ -573,8 +625,26 @@ private fun MapToggle(label: String, icon: androidx.compose.ui.graphics.vector.I
  */
 @Composable
 private fun TrainCard(tr: MapTrain, fav: Boolean, full: Boolean, onToggle: () -> Unit, onSameRoute: () -> Unit, onFav: () -> Unit, onLive: () -> Unit, onCenter: () -> Unit, onClose: () -> Unit) {
-    Surface(onClick = onToggle, shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
+    // Swipe up: full live status. Swipe down: smaller card.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val swipe = with(density) { 56.dp.toPx() }
+    var dragged by remember { mutableFloatStateOf(0f) }
+    Surface(
+        onClick = onToggle, shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.pointerInput(full) {
+            detectVerticalDragGestures(
+                onDragStart = { dragged = 0f },
+                onDragEnd = { if (dragged < -swipe) onLive() else if (dragged > swipe && full) onToggle() },
+                onVerticalDrag = { ch, dy -> ch.consume(); dragged += dy },
+            )
+        },
+    ) {
         Column(Modifier.fillMaxWidth().animateContentSize().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp)) {
+            Box(Modifier.fillMaxWidth().padding(end = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))
+            }
+            Text(t("Swipe up for live status"), Modifier.fillMaxWidth().padding(end = 8.dp, top = 2.dp), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CodeBadge(tr.trainNo)
                 Spacer(Modifier.width(8.dp))
@@ -597,6 +667,21 @@ private fun TrainCard(tr: MapTrain, fav: Boolean, full: Boolean, onToggle: () ->
                     Icon(if (full) Icons.Default.ExpandMore else Icons.Default.ExpandLess, if (full) t("Less") else t("More"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (full) {
+                    // The next few halts, so most questions are answered without leaving the map.
+                    val next = tr.stops.filter { !it.passed }.take(4)
+                    if (next.isNotEmpty()) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(t("Next stops"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        next.forEach { st ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(Color(0xFFFF6D00), CircleShape))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${st.name} (${st.code})", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text((st.eta ?: "--") + if (st.platform.isNotEmpty() && st.platform != "0") " · PF ${st.platform}" else "",
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     if (tr.destName.isNotEmpty()) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = Color(0xFFFF6D00))
                         Spacer(Modifier.width(4.dp))
@@ -624,22 +709,38 @@ private fun TrainCard(tr: MapTrain, fav: Boolean, full: Boolean, onToggle: () ->
     }
 }
 
-/** Map key: colours, train types and how fresh the positions are. Opened from the ⓘ button. */
+/** Map key: each train group with its colour and count, tick to show or hide it; delay colours and data notes. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MapLegend(sameRoute: Boolean, satellite: Boolean, rails: Boolean, onClose: () -> Unit) {
-    Surface(onClick = onClose, shape = RoundedCornerShape(14.dp), color = Brand.mapNavy.copy(alpha = 0.95f)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (sameRoute) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun MapLegend(vm: MapViewModel, sameRoute: Boolean, satellite: Boolean, rails: Boolean, onClose: () -> Unit) {
+    Surface(shape = RoundedCornerShape(14.dp), color = Brand.mapNavy.copy(alpha = 0.96f)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("Map key"), fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                val allShown = vm.hidden.isEmpty()
+                TextButton(onClick = { vm.showAllCategories(!allShown) }) { Text(if (allShown) t("Hide all") else t("Show all"), color = Color(0xFF8FB4FF)) }
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.Close, t("Close"), tint = Color.White, modifier = Modifier.size(18.dp)) }
+            }
+            MapCategory.entries.forEach { c ->
+                val on = c !in vm.hidden
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { vm.toggleCategory(c) }.padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (on) Icons.Default.Check else Icons.Default.Remove, null, Modifier.size(16.dp), tint = if (on) Color.White else Color(0xFF6B7385))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(12.dp).background(Color(markerColor(c.kind)), CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t(c.label), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = if (on) Color.White else Color(0xFF6B7385))
+                    Text("${vm.counts[c] ?: 0}", style = MaterialTheme.typography.labelMedium, color = Color(0xFFAAB0C6))
+                }
+            }
+            if (sameRoute) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Text(t("Direction:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
                 LegendSwatch(Color(0xFF2962FF), t("Onward"))
                 LegendSwatch(Color(0xFFFF6D00), t("Backward"))
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(t("Train types:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                TrainKind.entries.forEach { k -> Text("${k.emoji} ${t(k.label)} (${k.short})", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DAEA)) }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 4.dp)) {
                 Text(t("Status:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
                 LegendDot(Color(0xFF2E9E5B), t("On time"))
                 LegendDot(Color(0xFFE0A100), "≤30 ${t("min late")}")
@@ -651,6 +752,76 @@ private fun MapLegend(sameRoute: Boolean, satellite: Boolean, rails: Boolean, on
                     (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) ", OpenRailwayMap" else "",
                 style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB0C6),
             )
+        }
+    }
+}
+
+private fun markerColor(k: TrainKind): Int = when (k) {
+    TrainKind.VandeBharat -> 0xFFFFFFFF.toInt()
+    TrainKind.Superfast -> 0xFFD93A3A.toInt()
+    TrainKind.Express -> 0xFF1F3C88.toInt()
+    TrainKind.Passenger -> 0xFF1E8E4E.toInt()
+}
+
+/** Search on the map: trains already on the map first, then every train by number or name, then stations. */
+@Composable
+private fun MapSearchPanel(
+    trainsOnMap: List<MapTrain>, catalog: List<com.livechart.app.data.TrainListItem>, searching: String?, modifier: Modifier,
+    onTrain: (String) -> Unit, onStation: (String, String) -> Unit, onClose: () -> Unit,
+) {
+    var q by rememberSaveable { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val query = q.trim()
+    val onMap = remember(query, trainsOnMap) {
+        if (query.length < 2) emptyList() else trainsOnMap.filter { it.trainNo.startsWith(query) || it.name.contains(query, true) }.take(5)
+    }
+    val others = remember(query, catalog, onMap) {
+        if (query.length < 2) emptyList() else {
+            val seen = onMap.map { it.trainNo }.toSet()
+            catalog.asSequence().filter { (it.number.startsWith(query) || it.name.contains(query, true)) && it.number !in seen }.take(8).toList()
+        }
+    }
+    val stations = remember(query) { if (query.length < 2 || query.all { it.isDigit() }) emptyList() else StationDb.search(query, 5) }
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Brand.mapNavy) {
+        Column(Modifier.padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, null, tint = Color(0xFF8FB4FF), modifier = Modifier.padding(horizontal = 6.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    q, { q = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                        val d = query.filter { it.isDigit() }
+                        if (d.length == 5) onTrain(d) else onMap.firstOrNull()?.let { onTrain(it.trainNo) } ?: others.firstOrNull()?.let { onTrain(it.number) }
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(focus).padding(vertical = 10.dp),
+                    decorationBox = { inner -> Box { if (q.isEmpty()) Text(t("Train number, train name or station"), color = Color(0xFF8A93AD)); inner() } },
+                )
+                if (searching != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close"), tint = Color.White) }
+            }
+            val rowMod = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+            onMap.forEach { tr ->
+                SearchRow("🟢", "${tr.trainNo} · ${tr.name}", t("On the map") + " · " + tr.headline, rowMod) { onTrain(tr.trainNo) }
+            }
+            others.forEach { tr -> SearchRow("🚆", "${tr.number} · ${tr.name.toTitleCase()}", t("Find on map"), rowMod) { onTrain(tr.number) } }
+            stations.forEach { st -> SearchRow("📍", "${st.code} · ${st.name.toTitleCase()}", t("Station"), rowMod) { onStation(st.code, st.name) } }
+            if (query.length >= 2 && onMap.isEmpty() && others.isEmpty() && stations.isEmpty())
+                Text(t("Nothing found. Type a 5-digit train number and press search."), Modifier.padding(10.dp), color = Color(0xFFAAB0C6), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun SearchRow(emoji: String, title: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(emoji)
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(sub, color = Color(0xFFAAB0C6), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }

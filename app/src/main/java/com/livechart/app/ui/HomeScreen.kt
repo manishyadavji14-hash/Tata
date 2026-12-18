@@ -184,8 +184,9 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                     Triple("⏰", t("Alarms"), Brand.red) to { nav.open(Route.Alarms) },
                     Triple("🚂", t("Special trains"), Color(0xFF8E44AD)) to { nav.open(Route.Specials) },
                     Triple("⏱️", t("Speedometer"), Color(0xFFD4A000)) to { nav.open(Route.Speedometer) },
+                    Triple("🧭", t("Station layout"), Brand.teal) to { pick = "layout" },
                 )
-                services.chunked(4).forEach { row ->
+                services.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (s, action) -> ServiceTile(s.first, s.second, s.third, Modifier.weight(1f), action) }
                     }
@@ -232,7 +233,7 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
 
     if (pick == "all") UniversalSearchDialog(nav, chart) { pick = null }
     when (pick) {
-        "from", "to", "station" -> StationSearchDialog(recentStations, onPick = { s ->
+        "from", "to", "station", "layout" -> StationSearchDialog(recentStations, onPick = { s ->
             val which = pick
             pick = null
             val name = (StationDb.name(s.code) ?: s.name).toTitleCase()
@@ -242,6 +243,7 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 // Picking the station already at the other end swaps them instead of making a zero-length trip.
                 "from" -> nav.setJourney(picked, if (to?.first == s.code) from else to)
                 "to" -> nav.setJourney(if (from?.first == s.code) to else from, picked)
+                "layout" -> nav.open(Route.StationLayout(s.code, name))
                 else -> nav.open(Route.Board(s.code, name, nav.boardHours))
             }
         }, onDismiss = { pick = null })

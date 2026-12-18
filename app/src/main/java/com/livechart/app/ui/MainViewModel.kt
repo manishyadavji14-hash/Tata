@@ -33,6 +33,8 @@ sealed interface Route {
     /** Charts saved on the phone, to open without typing anything (and without internet). */
     data object SavedCharts : Route
     data object About : Route
+    /** Platforms, foot overbridges, gates and facilities of a station; `platform` highlights one (a train's platform). */
+    data class StationLayout(val code: String, val name: String, val platform: String? = null) : Route
     /** Journeys with one change at a junction, when direct trains have no seat. */
     data class OneChange(val from: String, val fromName: String, val to: String, val toName: String, val date: String) : Route
 }
