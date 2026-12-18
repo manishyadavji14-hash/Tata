@@ -1,12 +1,12 @@
 {
-  "versionCode": 21,
-  "versionName": "4.7.0",
+  "versionCode": 22,
+  "versionName": "4.7.1",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "a9f30791a1594db416c7f0634afe427b089354150451608654e4fb1000665e93",
-  "size": 30094320,
+  "sha256": "da6e8673194860d25aac4fc4b0755d92b2fb9ff7815092864814c880ada367b7",
+  "size": 30110704,
   "notes": [
-    "Special trains on your route, with a Currently running filter",
-    "Chart 2 alert with berths freed and taken, and Show the TTE card",
-    "Journey day notification, platform change alert and Tatkal reminder"
+    "Cleaner train map: options fold into one small pill and close after a choice",
+    "Smaller train card (tap for more), map key behind the i button",
+    "Panels close by themselves when you touch the map"
   ]
 }

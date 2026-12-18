@@ -718,5 +718,9 @@ By using Livechart you agree that:
         "{0} total · change at {1}" to "कुल {0} · {1} पर बदलें",
         "{0} trains are too many to check one by one. Search a name or number, pick a type, or use On my route." to "{0} ट्रेनें एक-एक करके जाँचने के लिए बहुत हैं। नाम या नंबर खोजें, प्रकार चुनें, या 'मेरे रूट पर' इस्तेमाल करें।",
         "{0} {1} → {2} on {3}. Tatkal ({4}) opens at {5}. Log in to IRCTC now." to "{0} {1} → {2}, {3}। तत्काल ({4}) {5} पर खुलेगा। अभी IRCTC में लॉग इन करें।",
+        // 4.7.1: map panels
+        "Map key" to "मैप संकेत",
+        "Less" to "कम",
+        "More" to "और",
     )
 }

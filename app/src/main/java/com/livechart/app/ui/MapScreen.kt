@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -222,7 +223,12 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
     var myLoc by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
     var centred by remember { mutableStateOf(false) }
     var selectedStop by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(selected) { selectedStop = null; selected?.let { vm.loadRoute(it) } }
+    // Panels stay small so the map is visible: each opens on a tap and closes after a choice or when the map is touched.
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
+    var routeOpen by rememberSaveable { mutableStateOf(false) }
+    var legendOpen by rememberSaveable { mutableStateOf(false) }
+    var cardFull by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(selected) { selectedStop = null; cardFull = false; selected?.let { vm.loadRoute(it) } }
     val locate = rememberLocationEnabler()
     val recentStations = nav.searches.filter { it.kind == "station" }.map { NtesStation(it.a, it.title) }
     val myTrains = remember(nav.searches, nav.alarms, nav.journeys) {
@@ -265,7 +271,10 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
             override fun onZoom(event: org.osmdroid.events.ZoomEvent?): Boolean { report(); return false }
         }
         mapView.addMapListener(l)
-        mapView.onTouchChange = { down -> vm.onTouch(down) }
+        mapView.onTouchChange = { down ->
+            vm.onTouch(down)
+            if (down) { optionsOpen = false; routeOpen = false; legendOpen = false; cardFull = false }
+        }
         mapView.post { report(first = true) }
         onDispose { mapView.removeMapListener(l); mapView.onTouchChange = null }
     }
@@ -370,22 +379,37 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
         Box(Modifier.padding(pad).fillMaxSize()) {
             AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
 
-            // Top-left controls
-            Column(Modifier.align(Alignment.TopStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = Brand.mapNavy.copy(alpha = 0.94f)) {
-                    Row(Modifier.padding(4.dp)) {
-                        MapToggle(t("All trains"), Icons.Default.Train, vm.filter == "all") { vm.applyFilter("all") }
-                        MapToggle(t("Favourites"), Icons.Default.Star, vm.filter == "fav") { vm.applyFilter("fav") }
-                        MapToggle(t("Mine"), Icons.Default.Person, vm.filter == "mine") { vm.applyFilter("mine") }
+            // Top-left: one small pill with the current choices; the full options open on a tap and close after a choice.
+            Column(Modifier.align(Alignment.TopStart).padding(10.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val filterLabel = when (vm.filter) { "fav" -> t("Favourites"); "mine" -> t("Mine"); else -> t("All trains") }
+                val layerLabel = (if (satellite) t("Satellite") else t("Normal")) + if (rails) " + " + t("Rail lines") else ""
+                Surface(onClick = { optionsOpen = !optionsOpen; routeOpen = false }, shape = RoundedCornerShape(50), shadowElevation = 4.dp, color = Brand.mapNavy.copy(alpha = 0.92f)) {
+                    Row(Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Tune, null, Modifier.size(16.dp), tint = Color(0xFF8FB4FF))
+                        Spacer(Modifier.width(6.dp))
+                        Text("$filterLabel · $layerLabel", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
+                        Icon(if (optionsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(18.dp), tint = Color.White)
                     }
                 }
-                vm.sameRoute?.let { sr -> SameRouteCard(sr, vm.routeDir, onDir = { vm.setRouteDirection(it) }, onClose = { vm.clearSameRoute() }) }
-                Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = Brand.mapNavy.copy(alpha = 0.94f)) {
-                    Row(Modifier.padding(4.dp)) {
-                        MapToggle(t("Normal"), Icons.Default.Map, !satellite) { satellite = false }
-                        MapToggle(t("Satellite"), Icons.Default.Satellite, satellite) { satellite = true }
-                        MapToggle(t("Rail lines"), Icons.Default.Timeline, rails) { rails = !rails }
+                if (optionsOpen) Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp, color = Brand.mapNavy.copy(alpha = 0.96f)) {
+                    Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(t("Show"), Modifier.padding(start = 8.dp, top = 4.dp), style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FB4FF))
+                        Row {
+                            MapToggle(t("All trains"), Icons.Default.Train, vm.filter == "all") { vm.applyFilter("all"); optionsOpen = false }
+                            MapToggle(t("Favourites"), Icons.Default.Star, vm.filter == "fav") { vm.applyFilter("fav"); optionsOpen = false }
+                            MapToggle(t("Mine"), Icons.Default.Person, vm.filter == "mine") { vm.applyFilter("mine"); optionsOpen = false }
+                        }
+                        Text(t("Map"), Modifier.padding(start = 8.dp, top = 4.dp), style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FB4FF))
+                        Row {
+                            MapToggle(t("Normal"), Icons.Default.Map, !satellite) { satellite = false; optionsOpen = false }
+                            MapToggle(t("Satellite"), Icons.Default.Satellite, satellite) { satellite = true; optionsOpen = false }
+                            MapToggle(t("Rail lines"), Icons.Default.Timeline, rails) { rails = !rails; optionsOpen = false }
+                        }
                     }
+                }
+                vm.sameRoute?.let { sr ->
+                    SameRouteChip(sr, vm.routeDir, routeOpen, onToggle = { routeOpen = !routeOpen; optionsOpen = false },
+                        onDir = { vm.setRouteDirection(it); routeOpen = false }, onClose = { vm.clearSameRoute(); routeOpen = false })
                 }
             }
             // Right controls
@@ -406,6 +430,8 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                     val favs = vm.trains.filter { it.trainNo in nav.favourites }.ifEmpty { vm.trains }
                     if (favs.isNotEmpty()) runCatching { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(favs.map { GeoPoint(it.lat, it.lon) }).increaseByScale(1.4f), true, 60) }
                 }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.ZoomOutMap, t("Show all trains")) }
+                SmallFloatingActionButton(onClick = { legendOpen = !legendOpen }, containerColor = if (legendOpen) Color(0xFF3346B8) else MapFab, contentColor = Color.White,
+                    shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Info, t("Map key")) }
             }
 
             // Bottom: progress, selected train, legend
@@ -433,38 +459,20 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                     }
                 }
                 if (sel != null) TrainCard(
-                    sel, fav = sel.trainNo in nav.favourites,
-                    onSameRoute = { vm.showSameRoute(sel.trainNo) },
+                    sel, fav = sel.trainNo in nav.favourites, full = cardFull, onToggle = { cardFull = !cardFull },
+                    onSameRoute = { vm.showSameRoute(sel.trainNo); cardFull = false },
                     onFav = { nav.toggleFavourite(sel.trainNo) },
                     onLive = { nav.open(Route.Live(sel.trainNo, sel.startDate)) },
                     onCenter = { mapView.controller.animateTo(GeoPoint(sel.lat, sel.lon), 12.0, 600L) },
                     onClose = { selected = null },
                 )
-                Surface(shape = RoundedCornerShape(14.dp), color = Brand.mapNavy.copy(alpha = 0.94f)) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (vm.sameRoute != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(t("Direction:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                            LegendSwatch(Color(0xFF2962FF), t("Onward"))
-                            LegendSwatch(Color(0xFFFF6D00), t("Backward"))
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(t("Train types:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                            TrainKind.entries.forEach { k -> Text("${k.emoji} ${t(k.label)} (${k.short})", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DAEA)) }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(t("Status:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                            LegendDot(Color(0xFF2E9E5B), t("On time"))
-                            LegendDot(Color(0xFFE0A100), "≤30 ${t("min late")}")
-                            LegendDot(Color(0xFFD32F2F), ">30 ${t("min late")}")
-                            LegendDot(Color(FAV_GOLD), t("Favourite") + " (" + t("gold ring") + ")")
-                        }
-                        Text(
-                            t("Positions are estimated from NTES reports and move every 20 s; data refreshes every 2 min.") + " " +
-                                (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) ", OpenRailwayMap" else "",
-                            style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB0C6),
-                        )
-                    }
-                }
+                if (legendOpen) MapLegend(vm.sameRoute != null, satellite, rails) { legendOpen = false }
+                // Map data credits stay on screen (required by OpenStreetMap), as one small line.
+                else Text(
+                    (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) " · OpenRailwayMap" else "",
+                    style = MaterialTheme.typography.labelSmall, color = Color(0xFF3A3F4B),
+                    modifier = Modifier.background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                )
             }
         }
     }
@@ -507,84 +515,123 @@ private fun MapToggle(label: String, icon: androidx.compose.ui.graphics.vector.I
     }
 }
 
+/**
+ * The chosen train. Small by default (name, where it is, delay, Live status); tap it or the arrow for the route,
+ * report age and more buttons. It shrinks again when the map is touched.
+ */
 @Composable
-private fun TrainCard(tr: MapTrain, fav: Boolean, onSameRoute: () -> Unit, onFav: () -> Unit, onLive: () -> Unit, onCenter: () -> Unit, onClose: () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+private fun TrainCard(tr: MapTrain, fav: Boolean, full: Boolean, onToggle: () -> Unit, onSameRoute: () -> Unit, onFav: () -> Unit, onLive: () -> Unit, onCenter: () -> Unit, onClose: () -> Unit) {
+    Surface(onClick = onToggle, shape = RoundedCornerShape(18.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().animateContentSize().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CodeBadge(tr.trainNo)
                 Spacer(Modifier.width(8.dp))
-                Text(tr.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(tr.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 IconButton(onClick = onFav) {
                     Icon(if (fav) Icons.Default.Star else Icons.Default.StarBorder, t("Favourite"), tint = if (fav) Color(FAV_GOLD) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close")) }
             }
-            Text(tr.headline, fontWeight = FontWeight.SemiBold)
-            if (tr.nextName != null) Text("${t("Next")}: ${tr.nextName}" + (tr.nextEta?.let { " · ETA $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
-            if (tr.destName.isNotEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = Color(0xFFFF6D00))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    "${t("Route to destination")}: ${tr.destName}" + (tr.destEta?.let { " · ETA $it" } ?: "") +
-                        (tr.kmLeft?.let { " · $it ${t("km left")}" } ?: "") + " · ${tr.stops.count { !it.passed }} ${t("stops left")}",
-                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Text(t("Tap a stop on the map for its time"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val d = tr.delayMin
-                Pill(if (d == null) "-" else if (d <= 0) t("On time") else "${t("Late by")} $d ${t("min")}", Color(delayColor(d)))
-                tr.reportAgeMin?.let { Pill("${t("NTES report")} $it ${t("min old")}", if (it >= 10) PartTint else UnknownTint) }
-                if (tr.estimated) Pill(t("position estimated"), Indigo)
-            }
-            if (!tr.atStation && (tr.reportAgeMin ?: 0) >= 15) {
-                Text(t("No new report for a while. The train may be stopped between stations, for example to let a faster train pass."), style = MaterialTheme.typography.labelSmall, color = PartTint, modifier = Modifier.padding(top = 6.dp))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onFav, modifier = Modifier.weight(1f)) {
-                    Icon(if (fav) Icons.Default.Star else Icons.Default.StarBorder, null, Modifier.size(18.dp), tint = if (fav) Color(FAV_GOLD) else LocalContentColor.current)
-                    Spacer(Modifier.width(4.dp)); Text(if (fav) t("Favourite") else t("Add to favourites"), maxLines = 1)
+            Column(Modifier.padding(end = 8.dp)) {
+                Text(tr.headline, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (tr.nextName != null) Text("${t("Next")}: ${tr.nextName}" + (tr.nextEta?.let { " · ETA $it" } ?: ""), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val d = tr.delayMin
+                    Pill(if (d == null) "-" else if (d <= 0) t("On time") else "${t("Late by")} $d ${t("min")}", Color(delayColor(d)))
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onCenter, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.CenterFocusStrong, t("Center"), Modifier.size(20.dp)) }
+                    Button(onClick = onLive, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.height(36.dp)) { Text(t("Live status"), maxLines = 1) }
+                    Icon(if (full) Icons.Default.ExpandMore else Icons.Default.ExpandLess, if (full) t("Less") else t("More"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedButton(onClick = onCenter) { Icon(Icons.Default.CenterFocusStrong, t("Center"), Modifier.size(18.dp)) }
-                Button(onClick = onLive, modifier = Modifier.weight(1f)) { Text(t("Live status"), maxLines = 1) }
-            }
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(onClick = onSameRoute, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                Text(t("Trains on the same route (onward and backward)"), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (full) {
+                    if (tr.destName.isNotEmpty()) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Flag, null, Modifier.size(16.dp), tint = Color(0xFFFF6D00))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "${t("Route to destination")}: ${tr.destName}" + (tr.destEta?.let { " · ETA $it" } ?: "") +
+                                (tr.kmLeft?.let { " · $it ${t("km left")}" } ?: "") + " · ${tr.stops.count { !it.passed }} ${t("stops left")}",
+                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tr.reportAgeMin?.let { Pill("${t("NTES report")} $it ${t("min old")}", if (it >= 10) PartTint else UnknownTint) }
+                        if (tr.estimated) Pill(t("position estimated"), Indigo)
+                    }
+                    if (!tr.atStation && (tr.reportAgeMin ?: 0) >= 15) {
+                        Text(t("No new report for a while. The train may be stopped between stations, for example to let a faster train pass."), style = MaterialTheme.typography.labelSmall, color = PartTint, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    Text(t("Tap a stop on the map for its time"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    FilledTonalButton(onClick = onSameRoute, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text(t("Trains on the same route (onward and backward)"), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }
 }
 
-/** Which trains share the chosen train's route, with Both / Onward / Backward to switch between them. */
+/** Map key: colours, train types and how fresh the positions are. Opened from the ⓘ button. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SameRouteCard(sr: MapViewModel.SameRoute, dir: String, onDir: (String) -> Unit, onClose: () -> Unit) {
-    Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AltRoute, null, Modifier.size(18.dp), tint = Indigo)
-                Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f, fill = false)) {
-                    Text(t("Same route as {0}").withArgs(sr.trainNo), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                    Text(if (sr.loading) t("Finding trains on this route…") else sr.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-                if (sr.loading) CircularProgressIndicator(Modifier.padding(horizontal = 6.dp).size(14.dp), strokeWidth = 2.dp)
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, t("Close"), Modifier.size(18.dp)) }
+private fun MapLegend(sameRoute: Boolean, satellite: Boolean, rails: Boolean, onClose: () -> Unit) {
+    Surface(onClick = onClose, shape = RoundedCornerShape(14.dp), color = Brand.mapNavy.copy(alpha = 0.95f)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (sameRoute) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(t("Direction:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                LegendSwatch(Color(0xFF2962FF), t("Onward"))
+                LegendSwatch(Color(0xFFFF6D00), t("Backward"))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    Triple("both", t("Both"), sr.onward.size + sr.backward.size),
-                    Triple("onward", "↑ " + t("Onward"), sr.onward.size),
-                    Triple("backward", "↓ " + t("Backward"), sr.backward.size),
-                ).forEach { (k, label, n) ->
-                    FilterChip(selected = dir == k, onClick = { onDir(k) }, label = { Text("$label $n", style = MaterialTheme.typography.labelMedium) })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(t("Train types:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                TrainKind.entries.forEach { k -> Text("${k.emoji} ${t(k.label)} (${k.short})", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6DAEA)) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(t("Status:"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                LegendDot(Color(0xFF2E9E5B), t("On time"))
+                LegendDot(Color(0xFFE0A100), "≤30 ${t("min late")}")
+                LegendDot(Color(0xFFD32F2F), ">30 ${t("min late")}")
+                LegendDot(Color(FAV_GOLD), t("Favourite") + " (" + t("gold ring") + ")")
+            }
+            Text(
+                t("Positions are estimated from NTES reports and move every 20 s; data refreshes every 2 min.") + " " +
+                    (if (satellite) "Imagery © Esri" else "© OpenStreetMap") + if (rails) ", OpenRailwayMap" else "",
+                style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB0C6),
+            )
+        }
+    }
+}
+
+/** Same-route view as one small chip ("Same route as 26505 · Both 18"); the direction choice opens on a tap. */
+@Composable
+private fun SameRouteChip(sr: MapViewModel.SameRoute, dir: String, open: Boolean, onToggle: () -> Unit, onDir: (String) -> Unit, onClose: () -> Unit) {
+    val options = listOf(
+        Triple("both", t("Both"), sr.onward.size + sr.backward.size),
+        Triple("onward", "↑ " + t("Onward"), sr.onward.size),
+        Triple("backward", "↓ " + t("Backward"), sr.backward.size),
+    )
+    val current = options.firstOrNull { it.first == dir } ?: options.first()
+    Surface(onClick = onToggle, shape = RoundedCornerShape(if (open) 14.dp else 50.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = if (open) 8.dp else 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AltRoute, null, Modifier.size(16.dp), tint = Indigo)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    t("Same route as {0}").withArgs(sr.trainNo) + " · " + if (sr.loading) t("Finding trains on this route…") else "${current.second} ${current.third}",
+                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                )
+                if (sr.loading) CircularProgressIndicator(Modifier.padding(horizontal = 6.dp).size(12.dp), strokeWidth = 2.dp)
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, t("Close"), Modifier.size(16.dp)) }
+            }
+            if (open) {
+                Text(sr.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    options.forEach { (k, label, n) ->
+                        FilterChip(selected = dir == k, onClick = { onDir(k) }, label = { Text("$label $n", style = MaterialTheme.typography.labelMedium) })
+                    }
                 }
             }
         }
     }
 }
-

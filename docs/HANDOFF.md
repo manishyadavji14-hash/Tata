@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.7.0** (versionCode 21), 16 Dec 2026. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.7.1** (versionCode 22), 16 Dec 2026 (map clean-up; see "4.7.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -198,6 +198,10 @@ The user asked for their two ideas plus all fourteen suggested ones.
 
 Checked with temporary JVM tests: run status from NTES runs, connection timing (30 min minimum, next-day departures, 8 h maximum, same train excluded), Tatkal times, delay summary, held quotas, update file parsing, backup summary, chart comparison. Not checked (needs the phone): everything that calls IRCTC or NTES, notifications, the journey-day service, Tatkal alarm timing, the file picker.
 
+## 4.7.1: map clean-up
+
+User feedback: map panels covered the map and could not be folded. Now in `MapScreen.kt`: the filter and layer toggles fold into one pill ("All trains · Normal + Rail lines"), opened on tap and closed after any choice; the same-route card is a one-line `SameRouteChip`; the train card is compact by default (`full` / tap to expand); the legend is behind an ⓘ button (`MapLegend`), with a one-line OSM credit kept on screen. Touching the map closes every open panel and shrinks the card.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -209,4 +213,5 @@ Checked with temporary JVM tests: run status from NTES runs, connection timing (
 | 4.4.0 | 18 | `6a96876b…` | 29,946,636 | `4a57aa6` |
 | 4.5.0 | 19 | `21c22e35…` | 29,979,536 | `0557a34` |
 | 4.6.0 | 20 | `90cd4107…` | 30,028,688 | `019199b` |
-| **4.7.0** | 21 | `a9f30791a1594db416c7f0634afe427b089354150451608654e4fb1000665e93` | 30,094,320 | see `git log` |
+| 4.7.0 | 21 | `a9f30791…` | 30,094,320 | `ad07941` |
+| **4.7.1** | 22 | `da6e8673194860d25aac4fc4b0755d92b2fb9ff7815092864814c880ada367b7` | 30,110,704 | see `git log` |
