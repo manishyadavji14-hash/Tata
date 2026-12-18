@@ -114,6 +114,52 @@ object ChartCache {
         }.sortedWith(compareByDescending<SavedChart> { it.date }.thenByDescending { it.scannedAt })
     }
 
+    /** Deletes one saved chart (long press in Saved charts). */
+    suspend fun remove(ctx: Context, trainNo: String, date: String, board: String) {
+        val k = key(trainNo, date, board)
+        synchronized(mem) { mem.remove(k) }
+        withContext(Dispatchers.IO) { File(dir(ctx), "$k.json").delete() }
+    }
+
+    suspend fun removeAll(ctx: Context) {
+        synchronized(mem) { mem.clear() }
+        withContext(Dispatchers.IO) { dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.forEach { it.delete() } }
+    }
+
+    /** Extra time after the scheduled arrival before a chart counts as finished (trains run late). */
+    const val LATE_MARGIN_H = 6L
+
+    /**
+     * When the journey of a saved chart is over: scheduled arrival at `to` (the user's destination, else the train's
+     * last station) on this run, plus [LATE_MARGIN_H]. Null when the route is not known.
+     */
+    fun journeyEnd(s: com.livechart.app.data.Schedule, sv: SavedChart, to: String?): java.time.LocalDateTime? {
+        val b = s.stations.indexOfFirst { it.code == sv.board }.takeIf { it >= 0 } ?: return null
+        val d = to?.let { c -> s.stations.indexOfFirst { it.code == c } }?.takeIf { it > b } ?: s.stations.lastIndex
+        val board = s.stations[b]; val dest = s.stations[d]
+        val date = runCatching { LocalDate.parse(sv.date) }.getOrNull() ?: return null
+        val t = Regex("""(\d{1,2}):(\d{2})""").find(dest.arrival.ifBlank { dest.departure }) ?: return null
+        val day = date.plusDays((dest.day - board.day).toLong().coerceAtLeast(0))
+        return day.atTime(t.groupValues[1].toInt().coerceIn(0, 23), t.groupValues[2].toInt().coerceIn(0, 59)).plusHours(LATE_MARGIN_H)
+    }
+
+    /**
+     * Deletes charts whose journey is over (the train has reached the user's destination, with a margin for delays).
+     * `destOf` gives the user's destination for a chart, when known. Returns how many were deleted.
+     */
+    suspend fun pruneFinished(ctx: Context, destOf: (SavedChart) -> String?): Int {
+        val now = TimeUtil.nowIst()
+        val irctc = com.livechart.app.data.IrctcClient(ctx)
+        var n = 0
+        for (sv in all(ctx)) {
+            // The route is saved on the phone for 3 days; no network is needed for charts read recently.
+            val s = runCatching { irctc.schedule(sv.trainNo) }.getOrNull() ?: continue
+            val end = journeyEnd(s, sv, destOf(sv)) ?: continue
+            if (now.isAfter(end)) { remove(ctx, sv.trainNo, sv.date, sv.board); n++ }
+        }
+        return n
+    }
+
     /** How many charts are saved, without reading them. */
     fun count(ctx: Context): Int = dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
 

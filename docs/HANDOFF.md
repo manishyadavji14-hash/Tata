@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.8.0** (versionCode 23), 16 Dec 2026 (clean UI pass; see "4.8" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.8.1** (versionCode 24), 17 Dec 2026 (saved-chart clean-up and Home shortcuts; see "4.8.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -130,7 +130,7 @@ Everything is under `app/src/main/java/com/livechart/app/`.
 
 | What | Where | Kept |
 |---|---|---|
-| Charts | `filesDir/charts/<train>_<date>_<board>.json` (`ChartCache`) | 2 days back, at most 60 files |
+| Charts | `filesDir/charts/<train>_<date>_<board>.json` (`ChartCache`) | until the train reaches the user's station + 6 h; also 2 days back, at most 60 files |
 | Schedules | `filesDir/schedules/<train>.json` | 3 days (stale copy used on failure) |
 | Train list | `filesDir/train_list.txt` | 20 hours |
 | Train notices | prefs `train_alerts` (`TrainAlerts`) | 3 hours |
@@ -213,6 +213,12 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 - Text size: Settings → Text size (Normal 1.0, Large 1.15, Extra large 1.3) multiplies the font scale in `MainActivity` (`LocalStore.textScale`).
 - Transitions: `AppRoot` wraps screens in `AnimatedContent` (fade + 10% slide, direction by stack depth) and tabs in `Crossfade`.
 
+## 4.8.1: saved charts clean themselves up, recent trains on Home
+
+- `ChartCache.journeyEnd` = scheduled arrival at the user's destination (from the seat search or seat watch, `destFor` in `OfflineUi.kt`; else the train's last station) on that run, plus `LATE_MARGIN_H` (6 h). `ChartCache.pruneFinished` deletes charts past that time. It runs when Saved charts opens, when Home counts saved charts, and in every worker run. The old 2-day / 60-file limit still applies on top.
+- Saved charts: each row says when it will be deleted; long press opens a bottom sheet with Delete; the top bar has Delete all (with a confirmation). `ChartCache.remove`, `removeAll`.
+- Home: `RecentTrainShortcuts` (2×2 tiles above the planner) with the last 4 trains from viewed trains and seat searches, live delay (`RecentLiveViewModel`), a Seats icon for upcoming journeys, tap for live status, long press removes a viewed train. "See all" goes to the Live tab. The old horizontal "Recently viewed trains" row on Home was replaced by these tiles; the full list is in the Live tab.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -226,4 +232,5 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 | 4.6.0 | 20 | `90cd4107…` | 30,028,688 | `019199b` |
 | 4.7.0 | 21 | `a9f30791…` | 30,094,320 | `ad07941` |
 | 4.7.1 | 22 | `da6e8673…` | 30,110,704 | `783197b` |
-| **4.8.0** | 23 | `fbcb15ec7b1b913760cfd86936e9a4463def46f4146821c76d1a93b4efe55967` | 30,127,088 | see `git log` |
+| 4.8.0 | 23 | `fbcb15ec…` | 30,127,088 | `fd41b05` |
+| **4.8.1** | 24 | `4e73e636d4587569636adaf7bd692576b282f787a9d43901116c6fd4c0e8ddca` | 30,127,088 | see `git log` |

@@ -738,5 +738,17 @@ By using Livechart you agree that:
         "Details slide up from the bottom; screens show their layout at once while data loads" to "जानकारी नीचे से ऊपर आती है; डेटा लोड होते समय स्क्रीन तुरंत दिखती है",
         "Train map groups crowded trains into bubbles and draws only what is in view" to "ट्रेन मैप पास-पास की ट्रेनों को गोले में दिखाता है और केवल दिख रहा हिस्सा बनाता है",
         "Text size setting, one main orange button per screen, and smooth screen changes" to "अक्षर आकार सेटिंग, हर स्क्रीन पर एक मुख्य नारंगी बटन, और स्मूद स्क्रीन बदलाव",
+        // 4.8.1
+        "A chart is deleted by itself once the train has reached your station. Long press a chart to delete it now." to "ट्रेन आपके स्टेशन पहुँचने के बाद चार्ट अपने आप हट जाता है। अभी हटाने के लिए चार्ट को दबाकर रखें।",
+        "Delete all" to "सब हटाएँ",
+        "Delete all saved charts?" to "सभी सहेजे चार्ट हटाएँ?",
+        "Delete this chart" to "यह चार्ट हटाएँ",
+        "Deleted after {0} (arrival at {1} plus time for delays)" to "{0} के बाद हटेगा ({1} पहुँचने का समय और देरी का समय)",
+        "No charts saved yet. Every chart you read is kept here until the train reaches your station." to "अभी कोई चार्ट सहेजा नहीं है। आप जो चार्ट पढ़ते हैं, वह ट्रेन के आपके स्टेशन पहुँचने तक यहाँ रहता है।",
+        "Not running now" to "अभी नहीं चल रही",
+        "They are read again from IRCTC the next time you open a journey." to "अगली बार यात्रा खोलने पर ये IRCTC से फिर पढ़े जाएँगे।",
+        "{0} finished journeys were removed." to "{0} पूरी हो चुकी यात्राओं के चार्ट हटाए गए।",
+        "Saved charts delete themselves once the train reaches your station; long press to delete one" to "ट्रेन आपके स्टेशन पहुँचने पर सहेजे चार्ट अपने आप हटते हैं; दबाकर रखने से एक चार्ट हटाएँ",
+        "Your 4 recent trains on Home, with live delay and a Seats button" to "होम पर आपकी 4 हाल की ट्रेनें, लाइव देरी और सीट बटन के साथ",
     )
 }

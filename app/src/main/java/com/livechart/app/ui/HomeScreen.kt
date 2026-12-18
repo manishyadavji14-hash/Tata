@@ -3,6 +3,7 @@ package com.livechart.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,6 +112,9 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            // The 4 trains looked at last, one tap away (live status, or seats for a journey).
+            RecentTrainShortcuts(nav, chart)
+
             // Journey planner: the main job of the app. The stations stay as the user left them.
             SectionCard {
                 Text(t("Plan your journey"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -197,7 +201,13 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             // Chart coming up, saved charts and recent stations fold into one "More" block, so Home stays short.
             val upcoming = nav.journeys.filter { it.srcDepartureMs == 0L || System.currentTimeMillis() < it.srcDepartureMs + 30 * 3600_000L }
             var more by rememberFold("homeMore", default = false)
-            val savedN = remember(nav.journeys) { runCatching { ChartCache.count(chart.getApplication()) }.getOrDefault(0) }
+            val ctxH = androidx.compose.ui.platform.LocalContext.current
+            // Finished journeys are cleared first, so the count only has charts that are still of use.
+            val savedN by androidx.compose.runtime.produceState(0, nav.journeys) {
+                val st = com.livechart.app.data.LocalStore(ctxH)
+                runCatching { ChartCache.pruneFinished(ctxH) { destFor(st, it) } }
+                value = runCatching { ChartCache.count(ctxH) }.getOrDefault(0)
+            }
             val parts = listOfNotNull(
                 upcoming.size.takeIf { it > 0 }?.let { t("{0} charts coming up").withArgs("$it") },
                 savedN.takeIf { it > 0 }?.let { t("{0} saved charts").withArgs("$it") },
@@ -209,18 +219,6 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                     // Charts kept on the phone open without internet.
                     SavedChartsEntry(nav)
                     if (recentStations.isNotEmpty()) RecentStationsRow(nav, recentStations)
-                }
-            }
-
-            // Recently viewed trains, one tap back to their live status
-            if (recentTrains.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionTitle(t("Recently viewed trains"), t("Clear")) { nav.clearSearches("train") }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 4.dp)) {
-                        items(recentTrains, key = { it.a }) { r ->
-                            RecentTrainCard(r, onOpen = { nav.open(Route.Live(r.a)) }, onRemove = { nav.removeSearch(r) })
-                        }
-                    }
                 }
             }
 
@@ -397,6 +395,82 @@ private fun RecentStationsRow(nav: MainViewModel, recentStations: List<NtesStati
                         Text("${s.code} · ${(StationDb.name(s.code) ?: s.name).toTitleCase()}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/** A recent train for the Home shortcuts; `from`/`to`/`date` when it was a seat search. */
+private data class RecentTile(val no: String, val name: String, val from: String?, val to: String?, val date: String?, val search: RecentSearch?)
+
+/** Trains viewed or searched last (most recent first, at most 4), with the journey when it was a seat search. */
+private fun recentTiles(nav: MainViewModel): List<RecentTile> {
+    val out = LinkedHashMap<String, RecentTile>()
+    val today = todayIst().toString()
+    fun journey(no: String) = nav.journeys.firstOrNull { it.trainNo == no && it.date >= today } ?: nav.journeys.firstOrNull { it.trainNo == no }
+    nav.searches.filter { it.kind == "train" }.forEach { r ->
+        val j = journey(r.a)
+        out.putIfAbsent(r.a, RecentTile(r.a, r.title.ifBlank { j?.trainName.orEmpty() }, j?.from, j?.to, j?.date, r))
+    }
+    nav.journeys.forEach { j -> out.putIfAbsent(j.trainNo, RecentTile(j.trainNo, j.trainName, j.from, j.to, j.date, null)) }
+    return out.values.take(4)
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun RecentTrainShortcuts(nav: MainViewModel, chart: AppViewModel) {
+    val tiles = remember(nav.searches, nav.journeys) { recentTiles(nav) }
+    if (tiles.isEmpty()) return
+    val live: RecentLiveViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    androidx.compose.runtime.LaunchedEffect(tiles.map { it.no }) { live.load(tiles.map { it.no }) }
+    val today = todayIst()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(t("Recent trains"), t("See all")) { nav.goTab(Tab.Live) }
+        tiles.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { tile ->
+                    val x = live.info[tile.no]
+                    val seatsDay = tile.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.takeIf { !it.isBefore(today) }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = if (isDarkUi()) 0.dp else 2.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).combinedClickable(
+                            onClick = { nav.open(Route.Live(tile.no, null, tile.from, tile.to, tile.date)) },
+                            onLongClick = { tile.search?.let { nav.removeSearch(it) } },
+                        ),
+                    ) {
+                        Column(Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CodeBadge(tile.no, 52)
+                                Spacer(Modifier.weight(1f))
+                                if (seatsDay != null && tile.from != null && tile.to != null) Icon(
+                                    Icons.Default.AirlineSeatReclineNormal, t("Seats"),
+                                    Modifier.size(32.dp).clip(CircleShape).clickable {
+                                        chart.prefill(tile.no, tile.from, tile.to, seatsDay, null, autoSearch = true)
+                                        nav.open(Route.Chart)
+                                    }.padding(6.dp),
+                                    tint = Brand.green,
+                                )
+                            }
+                            Text(tile.name.toTitleCase().ifBlank { t("Train") }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, end = 6.dp))
+                            Text(
+                                if (tile.from != null && tile.to != null) "${tile.from} → ${tile.to}" else (x?.routeText ?: " "),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            val d = x?.delayMin
+                            val (txt, col) = when {
+                                x == null -> t("Live status") to Brand.blue
+                                !x.running -> t("Not running now") to UnknownTint
+                                d == null || d <= 5 -> t("On time") to Brand.green
+                                else -> t("{0} min late").withArgs("$d") to (if (d <= 30) Color(0xFFE08A00) else Brand.red)
+                            }
+                            Text(txt, style = MaterialTheme.typography.labelMedium, color = col, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                        }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

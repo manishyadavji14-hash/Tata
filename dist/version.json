@@ -1,12 +1,12 @@
 {
-  "versionCode": 23,
-  "versionName": "4.8.0",
+  "versionCode": 24,
+  "versionName": "4.8.1",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "fbcb15ec7b1b913760cfd86936e9a4463def46f4146821c76d1a93b4efe55967",
+  "sha256": "4e73e636d4587569636adaf7bd692576b282f787a9d43901116c6fd4c0e8ddca",
   "size": 30127088,
   "notes": [
-    "Cleaner screens: forms, chart status and Home extras fold into one line",
-    "Details slide up from the bottom, layouts show at once while loading",
-    "Faster map with grouped trains, text size setting, smooth transitions"
+    "Saved charts delete themselves once the train reaches your station",
+    "Long press a saved chart to delete it, or delete all",
+    "Your 4 recent trains on Home with live delay and a Seats button"
   ]
 }

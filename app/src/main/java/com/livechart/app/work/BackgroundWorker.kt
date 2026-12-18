@@ -94,6 +94,8 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val now = System.currentTimeMillis()
 
         val irctc by lazy { IrctcClient(applicationContext) }
+        // Charts of journeys that are over are of no use: delete them (routes are saved, so this needs no network).
+        runCatching { com.livechart.app.ui.ChartCache.pruneFinished(applicationContext) { com.livechart.app.ui.destFor(store, it) } }
         // The worker may run in a fresh process: read the comfort choice from the phone, not from memory.
         val comfort = ComfortPrefs.load(applicationContext)
 
