@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AirlineSeatReclineNormal
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -237,11 +238,20 @@ private fun ConnectionCard(c: Connection, onSeats: (Leg) -> Unit, onLive: (Strin
         }
         Spacer(Modifier.height(8.dp))
         LegRow(c.a, tf, onSeats, onLive)
+        // How late the first train usually reaches the junction, against the time there is to change.
+        val late = rememberDelayStat(c.a.train.number, c.hub)
+        val wait = c.wait.toMinutes()
+        val (riskText, riskColor) = when {
+            late != null && late.avgMin >= wait - 15 -> t("{0} layover · Train 1 is usually {1}m late at {2}: risky").withArgs(hm(c.wait), "${late.avgMin}", c.hub) to Brand.red
+            late != null && late.maxMin >= wait -> t("{0} layover · usually fine, but Train 1 was up to {1}m late at {2}").withArgs(hm(c.wait), "${late.maxMin}", c.hub) to Brand.amber
+            late != null -> t("{0} layover · Train 1 is usually {1} at {2}: safe").withArgs(hm(c.wait), if (late.avgMin <= 5) t("on time") else "${late.avgMin}m " + t("late"), c.hub) to Brand.green
+            wait < 60 -> t("Change trains at {0}").withArgs(c.hub) + " · " + t("short change, a late first train can make you miss it") to Brand.amber
+            else -> t("Change trains at {0}").withArgs(c.hub) to MaterialTheme.colorScheme.onSurfaceVariant
+        }
         Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.SwapHoriz, null, Modifier.size(16.dp), tint = Brand.amber)
+            Icon(if (riskColor == Brand.red) Icons.Default.Warning else Icons.Default.SwapHoriz, null, Modifier.size(16.dp), tint = riskColor)
             Spacer(Modifier.width(6.dp))
-            Text(t("Change trains at {0}").withArgs(c.hub) + if (c.wait.toMinutes() < 60) " · " + t("short change, a late first train can make you miss it") else "",
-                style = MaterialTheme.typography.labelSmall, color = Brand.amber)
+            Text(riskText, style = MaterialTheme.typography.labelSmall, color = riskColor, fontWeight = if (riskColor == Brand.red) FontWeight.Bold else FontWeight.Normal)
         }
         LegRow(c.b, tf, onSeats, onLive)
     }
@@ -256,6 +266,7 @@ private fun LegRow(l: Leg, tf: DateTimeFormatter, onSeats: (Leg) -> Unit, onLive
                     modifier = Modifier.padding(end = 4.dp))
                 Text("${l.from} ${l.dep.format(tf)} → ${l.to} ${l.arr.format(tf)}" + if (l.arr.toLocalDate() != l.dep.toLocalDate()) " (+1)" else "",
                     style = MaterialTheme.typography.bodySmall)
+                DelayBadge(l.train.number, l.from, Modifier.padding(top = 2.dp))
                 Text(t("Live status"), color = Brand.blue, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(6.dp)).clickable { onLive(l.train.number) })
             }

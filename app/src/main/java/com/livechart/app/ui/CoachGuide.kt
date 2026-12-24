@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.livechart.app.data.Composition
 import com.livechart.app.data.LiveStop
 import com.livechart.app.domain.CoachOrder
@@ -127,8 +129,9 @@ fun CoachGuideCard(s: CoachSpot) {
 @Composable
 fun MiniRake(rake: List<RakeCoach>, highlight: String) {
     val idx = rake.indexOfFirst { it.label.equals(highlight, true) }
+    val spoken = t("Train from the engine") + ": " + rake.joinToString(", ") { it.label } + if (idx >= 0) ". " + t("Your coach") + ": $highlight" else ""
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (idx - 3).coerceAtLeast(0))
-    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+    LazyRow(state = state, modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         itemsIndexed(rake) { i, c ->
             val on = i == idx
             val engine = isEngine(c.label)

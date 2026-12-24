@@ -32,6 +32,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.livechart.app.data.CoachBerth
 import com.livechart.app.domain.Vacancy
 
@@ -122,7 +126,8 @@ fun berthLetter(code: String): String = when (berthName(code)) {
 /** Rounded square with the berth type letter, coloured by status. */
 @Composable
 fun BerthAvatar(code: String, color: Color, size: Dp = 46.dp) {
-    Box(Modifier.size(size).background(color, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+    val spoken = t(berthName(code))
+    Box(Modifier.size(size).background(color, RoundedCornerShape(12.dp)).semantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
         Text(berthLetter(code), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
@@ -171,7 +176,8 @@ fun TrainRake(coaches: List<RakeCoach>, selected: Int?, badge: (RakeCoach) -> In
 /** Locomotive with a sloped nose, facing right. */
 @Composable
 private fun Engine() {
-    Canvas(Modifier.padding(start = 2.dp).size(width = 92.dp, height = 62.dp)) {
+    val spoken = t("Engine")
+    Canvas(Modifier.padding(start = 2.dp).size(width = 92.dp, height = 62.dp).semantics { contentDescription = spoken }) {
         val w = size.width; val h = size.height
         val body = androidx.compose.ui.graphics.Path().apply {
             moveTo(w * 0.02f, h * 0.14f); lineTo(w * 0.60f, h * 0.14f)
@@ -196,7 +202,14 @@ private fun Engine() {
 private fun Car(c: RakeCoach, selected: Boolean, badge: Int?, onClick: () -> Unit) {
     val top = if (selected) Color(0xFF5B86FF) else Color(0xFFFF7A3D)
     val bottom = if (selected) Brand.blue else Color(0xFFE2452B)
-    Column(Modifier.padding(end = 3.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    // TalkBack: "Coach B2, Sleeper, 5 berths free the whole way, selected".
+    val spoken = listOfNotNull(
+        t("Coach") + " " + c.label, t(className(c.cls)),
+        badge?.let { if (it > 0) t("{0} berths free the whole way").withArgs("$it") else t("no berth free the whole way") },
+        if (selected) t("selected") else null,
+    ).joinToString(", ")
+    Column(Modifier.padding(end = 3.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).clearAndSetSemantics { contentDescription = spoken; role = androidx.compose.ui.semantics.Role.Button },
+        horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.TopCenter) {
             Canvas(Modifier.size(width = 86.dp, height = 62.dp)) {
                 val w = size.width; val h = size.height

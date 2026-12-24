@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -45,11 +47,23 @@ class AlarmRingActivity : ComponentActivity() {
         val hi = LocalStore(this).language == "hi"
         val title = intent.getStringExtra("title").orEmpty()
         val text = intent.getStringExtra("text").orEmpty()
+        // Silent wake-up: the screen starts dim and brightens over 30 seconds, and the circle pulses.
+        val gentle = intent.getBooleanExtra("gentle", false)
+        if (gentle) {
+            val h = android.os.Handler(mainLooper)
+            for (k in 0..15) h.postDelayed({
+                if (!isFinishing) window.attributes = window.attributes.apply { screenBrightness = (0.05f + k / 15f * 0.95f).coerceAtMost(1f) }
+            }, k * 2000L)
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1B3E)) {
                     Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Box(Modifier.size(140.dp).background(Color(0xFFFFC107).copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                        val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse").animateFloat(
+                            if (gentle) 0.08f else 0.18f, if (gentle) 0.45f else 0.18f,
+                            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400), androidx.compose.animation.core.RepeatMode.Reverse), label = "a",
+                        )
+                        Box(Modifier.size(140.dp).background(Color(0xFFFFC107).copy(alpha = pulse), CircleShape), contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.AlarmOn, null, tint = Color(0xFFFFC107), modifier = Modifier.size(84.dp))
                         }
                         Spacer(Modifier.height(28.dp))

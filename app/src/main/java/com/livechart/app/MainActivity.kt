@@ -55,9 +55,14 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         setContent {
             val system = isSystemInDarkTheme()
-            val dark = when (nav.themeMode) { "dark" -> true; "system" -> system; else -> false }
+            val dark = when (nav.themeMode) { "dark", "black" -> true; "system" -> system; else -> false }
             // Fixed railway-blue theme (dynamic colours made the blue headers inconsistent).
-            val colors = if (dark) com.livechart.app.ui.LivechartDark else {
+            // True black: pure black backgrounds save battery on OLED screens and are easiest on the eyes at night.
+            val colors = if (nav.themeMode == "black") com.livechart.app.ui.LivechartDark.copy(
+                background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF141414),
+                surfaceContainer = Color(0xFF0A0A0A), surfaceContainerLow = Color(0xFF050505), surfaceContainerHigh = Color(0xFF121212),
+                surfaceContainerHighest = Color(0xFF181818), surfaceContainerLowest = Color.Black, outlineVariant = Color(0xFF2A2A2A),
+            ) else if (dark) com.livechart.app.ui.LivechartDark else {
                 lightColorScheme(
                     primary = Color(0xFF2F5BEA), onPrimary = Color.White, primaryContainer = Color(0xFFDDE5FF), onPrimaryContainer = Color(0xFF0B1F6B),
                     secondary = Color(0xFF1E9E66), onSecondary = Color.White, secondaryContainer = Color(0xFFD6F3E4), onSecondaryContainer = Color(0xFF0B5E3A),

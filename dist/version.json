@@ -1,12 +1,12 @@
 {
-  "versionCode": 27,
-  "versionName": "4.9.2",
+  "versionCode": 28,
+  "versionName": "4.10.0",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "2771e3c07e6aaa411f5d956d20e339b9f10ef6630329d7d53a9c7c7dc6f48429",
-  "size": 30159856,
+  "sha256": "b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894",
+  "size": 30176240,
   "notes": [
-    "Steadier station alarms on Android 14 and 15",
-    "Live status stops checking when you leave it (less battery and data)",
-    "Faster IRCTC requests and less memory use"
+    "Delay badges on train lists and a risk warning for tight changes",
+    "Silent wake-up alarm and a previous-halt alarm trigger",
+    "True black theme and screen reader labels"
   ]
 }

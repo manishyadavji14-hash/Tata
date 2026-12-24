@@ -42,6 +42,9 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Delay badges on train lists, and a risk warning for tight changes",
+    "Station alarm: silent wake-up and a when it leaves the previous halt trigger",
+    "True black theme, and screen reader labels on coaches and berths",
     "Steadier station alarms on Android 14 and 15, less battery and data use, faster IRCTC requests",
     "Many more trains on the map: every train due at about 45 big stations is shown",
     "Station layout: platforms, foot overbridges, entry and exit gates, and the walk to your platform",

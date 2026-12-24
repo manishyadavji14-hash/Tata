@@ -705,6 +705,7 @@ private fun TrainResultRow(vm: FindTrainsViewModel, g: TrainGroup, tr: FoundTrai
             Spacer(Modifier.width(8.dp))
             RunDays(vm.runs(tr), day)
         }
+        if (!off) DelayBadge(tr.number, tr.from, Modifier.padding(top = 4.dp))
         if (tr.from != g.from || tr.to != g.to) {
             Text("${tr.from} → ${tr.to}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,8 +110,8 @@ fun SettingsScreen(nav: MainViewModel) {
                         Text(t("Light is the app's own look"), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("light" to t("Light"), "dark" to t("Dark"), "system" to t("Same as phone")).forEach { (m, label) ->
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("light" to t("Light"), "dark" to t("Dark"), "black" to t("True black"), "system" to t("Same as phone")).forEach { (m, label) ->
                         FilterChip(selected = nav.themeMode == m, onClick = { nav.changeTheme(m) }, label = { Text(label) })
                     }
                 }

@@ -33,6 +33,7 @@ import com.livechart.app.data.StationAlarm
 import com.livechart.app.data.StationDb
 import com.livechart.app.data.TimeUtil
 import com.livechart.app.ui.Lang
+import com.livechart.app.ui.withArgs
 import com.livechart.app.ui.hasLocationPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -251,8 +252,16 @@ class AlarmService : Service() {
                 val etaMs = eta?.atZone(TimeUtil.IST)?.toInstant()?.toEpochMilli() ?: 0L
                 store.updateAlarm(a.id) { it.copy(etaMs = etaMs) }
                 val mins = eta?.let { Duration.between(TimeUtil.nowIst(), it).toMinutes() }
-                val passed = LivePosition.estimate(s).position?.let { p -> s.stops.indexOf(stop) <= p.anchorIdx } ?: false
-                if (passed || (mins != null && mins <= a.minutesBefore)) {
+                val pos = LivePosition.estimate(s).position
+                val idx = s.stops.indexOf(stop)
+                val passed = pos?.let { p -> idx <= p.anchorIdx } ?: false
+                // "When it leaves the halt before": NTES says it departed there, or the train is already past it.
+                val prev = s.stops.getOrNull(idx - 1)
+                val leftPrev = a.mode == "prev" && prev != null &&
+                    (prev.departed || (pos != null && !pos.notStarted && (pos.anchorIdx > idx - 1 || (pos.anchorIdx == idx - 1 && !pos.atStation))))
+                if (leftPrev && !passed) {
+                    fire(a, Lang.t(hi(), "left {0}").withArgs(prev!!.name) + (if (mins != null && mins > 0) " · ${Lang.t(hi(), "expected in")} $mins ${Lang.t(hi(), "min")}" else ""))
+                } else if (passed || (mins != null && mins <= a.minutesBefore)) {
                     fire(a, if (mins != null && mins > 0) "${Lang.t(hi(), "expected in")} $mins ${Lang.t(hi(), "min")}" else Lang.t(hi(), "arriving now"))
                 }
             }
@@ -265,16 +274,16 @@ class AlarmService : Service() {
     private fun fire(a: StationAlarm, detail: String) {
         if (ringingId != null) return
         LocalStore(this).updateAlarm(a.id) { it.copy(fired = true) }
-        ring(a.id, "${Lang.t(hi(), "Wake up! Your station is near")}: ${a.stationName}", "${a.trainNo} ${a.trainName} · $detail")
+        ring(a.id, "${Lang.t(hi(), "Wake up! Your station is near")}: ${a.stationName}", "${a.trainNo} ${a.trainName} · $detail", a.gentle)
     }
 
-    private fun ring(id: Long?, title: String, text: String) {
+    private fun ring(id: Long?, title: String, text: String, gentle: Boolean = false) {
         ringingId = id ?: -1L
         val stop = PendingIntent.getService(this, 2, Intent(this, AlarmService::class.java).setAction(ACTION_STOP_RING), PendingIntent.FLAG_IMMUTABLE)
         val snooze = PendingIntent.getService(this, 3, Intent(this, AlarmService::class.java).setAction(ACTION_SNOOZE), PendingIntent.FLAG_IMMUTABLE)
         val full = PendingIntent.getActivity(
             this, 4,
-            Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).putExtra("gentle", gentle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(this, CH_RING)
@@ -290,11 +299,21 @@ class AlarmService : Service() {
             .addAction(0, Lang.t(hi(), "Snooze 5 min"), snooze)
             .build()
         safely { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID_RING, n) }
-        safely { startActivity(Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        playSound()
+        safely { startActivity(Intent(this, AlarmRingActivity::class.java).putExtra("title", title).putExtra("text", text).putExtra("gentle", gentle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        if (!gentle) { playSound(); return }
+        // Silent wake-up: soft vibration pulses first; a quiet sound only if nobody stopped it within a minute.
+        vibrator()?.let { v ->
+            val pattern = longArrayOf(0, 400, 900, 400, 900, 700, 1200)
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, 1)) else @Suppress("DEPRECATION") v.vibrate(pattern, 1)
+        }
+        val myId = ringingId
+        scope.launch {
+            delay(60_000)
+            if (ringingId != null && ringingId == myId) playSound(volume = 0.25f)
+        }
     }
 
-    private fun playSound() {
+    private fun playSound(volume: Float = 1f) {
         if (player != null) return
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         player = safely {
@@ -302,6 +321,7 @@ class AlarmService : Service() {
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 setDataSource(this@AlarmService, uri)
                 isLooping = true
+                setVolume(volume, volume)
                 prepare()
                 start()
             }

@@ -43,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -169,7 +172,9 @@ fun CoachLayoutDialog(
                 ) {
                     Icon(Icons.Default.Train, null, tint = Color(0xFFFF8A65), modifier = Modifier.size(34.dp))
                     rake.forEachIndexed { i, c ->
-                        Column(Modifier.padding(horizontal = 2.dp).clickable { sel = i }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        val spoken = "${i + 1}. " + c.label + ", " + className(c.cls) + if (i == sel) ", selected" else ""
+                        Column(Modifier.padding(horizontal = 2.dp).clickable { sel = i }.clearAndSetSemantics { contentDescription = spoken; role = androidx.compose.ui.semantics.Role.Button },
+                            horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(c.label, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             Box(
                                 Modifier.size(width = 44.dp, height = 22.dp)
@@ -242,6 +247,10 @@ internal fun BayView(bay: Bay, states: Map<Int, BerthState>, onClick: (Int) -> U
 
 @Composable
 private fun SeatBox(seat: Seat, state: BerthState?, onClick: () -> Unit) {
+    // TalkBack: "Berth 12, Lower, free the whole way".
+    val spoken = t("Berth") + " ${seat.no}, " + t(seat.code) + ", " + when (state) {
+        BerthState.FullFree -> t("Free whole journey"); BerthState.PartFree -> t("Free part of the way"); BerthState.Booked -> t("Booked"); else -> t("Unknown")
+    }
     val bg = when (state) {
         BerthState.FullFree -> VacantGreen
         BerthState.PartFree -> SwitchAmber
@@ -250,7 +259,7 @@ private fun SeatBox(seat: Seat, state: BerthState?, onClick: () -> Unit) {
     }
     Column(
         Modifier.width(58.dp).background(bg, RoundedCornerShape(6.dp)).border(1.dp, Color(0xFF4A4E58), RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick).padding(vertical = 6.dp),
+            .clickable(onClick = onClick).clearAndSetSemantics { contentDescription = spoken; role = androidx.compose.ui.semantics.Role.Button }.padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("${seat.no}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)

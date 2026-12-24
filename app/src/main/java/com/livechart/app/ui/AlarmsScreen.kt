@@ -117,6 +117,7 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
     var mode by remember { mutableStateOf("time") }
     var minutes by remember { mutableFloatStateOf(15f) }
     var km by remember { mutableFloatStateOf(5f) }
+    var gentle by remember { mutableStateOf(false) }
     var pickTrain by remember { mutableStateOf(false) }
     var pickStation by remember { mutableStateOf(false) }
     var confirmGps by remember { mutableStateOf(false) }
@@ -127,7 +128,7 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
     LaunchedEffect(draft) {
         draft ?: return@LaunchedEffect
         form.load(draft.trainNo, draft.trainName, draft.startDate.ifEmpty { null })
-        mode = draft.mode; minutes = draft.minutesBefore.toFloat(); km = draft.kmBefore.toFloat()
+        mode = draft.mode; minutes = draft.minutesBefore.toFloat(); km = draft.kmBefore.toFloat(); gentle = draft.gentle
         editingId = if (draft.station.isNotEmpty() && nav.alarms.any { it.id == draft.id }) draft.id else null
         nav.alarmDraft = draft.copy(trainNo = draft.trainNo) // keep for station match below
     }
@@ -143,7 +144,7 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
             StationAlarm(
                 trainNo = form.trainNo, trainName = form.trainName, startDate = form.startDate,
                 station = st.code, stationName = st.name.toTitleCase(), minutesBefore = minutes.toInt(),
-                mode = mode, kmBefore = km.toInt(), id = editingId ?: System.currentTimeMillis(),
+                mode = mode, kmBefore = km.toInt(), id = editingId ?: System.currentTimeMillis(), gentle = gentle,
             )
         )
         editingId = null; station = null; nav.alarmDraft = null
@@ -218,19 +219,29 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
                     Spacer(Modifier.height(12.dp))
                     // How
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        SegmentedButton(selected = mode == "time", onClick = { mode = "time" }, shape = SegmentedButtonDefaults.itemShape(0, 2), icon = { Icon(Icons.Default.Schedule, null, Modifier.size(16.dp)) }) { Text(t("By time")) }
-                        SegmentedButton(selected = mode == "gps", onClick = { mode = "gps" }, shape = SegmentedButtonDefaults.itemShape(1, 2), icon = { Icon(Icons.Default.MyLocation, null, Modifier.size(16.dp)) }) { Text(t("By GPS")) }
+                        SegmentedButton(selected = mode == "time", onClick = { mode = "time" }, shape = SegmentedButtonDefaults.itemShape(0, 3), icon = { Icon(Icons.Default.Schedule, null, Modifier.size(16.dp)) }) { Text(t("By time")) }
+                        SegmentedButton(selected = mode == "prev", onClick = { mode = "prev" }, shape = SegmentedButtonDefaults.itemShape(1, 3), icon = { Icon(Icons.Default.Train, null, Modifier.size(16.dp)) }) { Text(t("Prev. halt"), maxLines = 1) }
+                        SegmentedButton(selected = mode == "gps", onClick = { mode = "gps" }, shape = SegmentedButtonDefaults.itemShape(2, 3), icon = { Icon(Icons.Default.MyLocation, null, Modifier.size(16.dp)) }) { Text(t("By GPS")) }
                     }
                     Text(
-                        if (mode == "time") t("Uses NTES expected arrival. Works anywhere, even if you are not on the train.")
-                        else t("Uses your phone's location. Works only if you are inside the train. Most accurate."),
+                        when (mode) {
+                            "time" -> t("Uses NTES expected arrival. Works anywhere, even if you are not on the train.")
+                            "prev" -> t("Rings when the train leaves the halt before your station. Best when trains wait at outer signals or make up time. The time check stays on as a backup.")
+                            else -> t("Uses your phone's location. Works only if you are inside the train. Most accurate.")
+                        },
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
                     )
                     Spacer(Modifier.height(10.dp))
                     // When
                     FormRow(Icons.Default.Alarm, t("When")) {
                         Column {
-                            if (mode == "time") {
+                            if (mode == "prev") {
+                                val prev = station?.let { st -> form.stops.getOrNull(form.stops.indexOfFirst { it.code == st.code } - 1) }
+                                Text(prev?.let { t("When it leaves {0}").withArgs("${it.name.toTitleCase()} (${it.code})") } ?: t("When it leaves the halt before your station"),
+                                    fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                                Text(t("Backup: {0} minutes before").withArgs("${minutes.toInt()}"), style = MaterialTheme.typography.labelMedium)
+                                Slider(value = minutes, onValueChange = { minutes = it }, valueRange = 5f..60f, steps = 10)
+                            } else if (mode == "time") {
                                 Text("${minutes.toInt()} ${t("minutes before")}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                                 Slider(value = minutes, onValueChange = { minutes = it }, valueRange = 5f..60f, steps = 10)
                             } else {
@@ -238,6 +249,15 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
                                 Slider(value = km, onValueChange = { km = it }, valueRange = 1f..30f, steps = 28)
                             }
                         }
+                    }
+                    // Silent wake-up for sleeper and AC coaches.
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t("Silent wake-up"), fontWeight = FontWeight.SemiBold)
+                            Text(t("Vibrates and slowly brightens the screen, so the coach is not woken. A soft sound follows if you do not stop it within a minute."),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = gentle, onCheckedChange = { gentle = it })
                     }
                     Spacer(Modifier.height(8.dp))
                     Button(
@@ -338,9 +358,13 @@ private fun AlarmCard(a: StationAlarm, nav: MainViewModel, onEdit: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (a.mode == "gps") Icons.Default.MyLocation else Icons.Default.Schedule, null, Modifier.size(18.dp))
+            Icon(when (a.mode) { "gps" -> Icons.Default.MyLocation; "prev" -> Icons.Default.Train; else -> Icons.Default.Schedule }, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (a.mode == "gps") "${a.kmBefore} km ${t("before the station")} · GPS" else "${a.minutesBefore} ${t("minutes before")}")
+            Text(when (a.mode) {
+                "gps" -> "${a.kmBefore} km ${t("before the station")} · GPS"
+                "prev" -> t("When it leaves the halt before your station")
+                else -> "${a.minutesBefore} ${t("minutes before")}"
+            } + if (a.gentle) " · " + t("Silent") else "")
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

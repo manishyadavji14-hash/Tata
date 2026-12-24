@@ -833,6 +833,7 @@ private fun TrainSeatsCard(
                     Spacer(Modifier.width(6.dp))
                     OutlinePill(ts.kind.short, kindColor(ts.kind))
                 }
+                if (!ts.notRunning) DelayBadge(tr.number, vm.from?.first, Modifier.padding(top = 3.dp))
                 Text(
                     "${TimeUtil.hhmmTo12h(tr.dep)} → ${TimeUtil.hhmmTo12h(tr.arr)}" + (hmText(ts.durMin).takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
                         (ts.runsText.takeIf { it.isNotEmpty() }?.let { " · ${t("Runs")} ${t(it)}" } ?: ""),

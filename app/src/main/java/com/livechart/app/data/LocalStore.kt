@@ -59,13 +59,18 @@ data class StationAlarm(
     val stationName: String,
     val minutesBefore: Int,
     val fired: Boolean = false,
-    /** "time": uses NTES expected arrival. "gps": uses the phone's distance to the station. */
+    /**
+     * "time": NTES expected arrival. "gps": the phone's distance to the station. "prev": when the train leaves the
+     * halt before the station (the time check stays on as a backup).
+     */
     val mode: String = "time",
     val kmBefore: Int = 5,
     val enabled: Boolean = true,
     val id: Long = System.currentTimeMillis(),
     /** Last computed expected arrival (epoch ms), shown in the list. */
     val etaMs: Long = 0L,
+    /** Silent wake-up: vibration and a brightening screen first, a soft sound only after a minute. */
+    val gentle: Boolean = false,
 ) {
     val active: Boolean get() = enabled && !fired
 }
@@ -205,13 +210,14 @@ class LocalStore(context: Context) {
             it.optInt("minutesBefore", 30), it.optBoolean("fired"),
             it.s("mode").ifEmpty { "time" }, it.optInt("kmBefore", 5), it.optBoolean("enabled", true),
             it.optLong("id").takeIf { v -> v > 0 } ?: (it.s("trainNo") + it.s("station")).hashCode().toLong(), it.optLong("etaMs"),
+            it.optBoolean("gentle"),
         )
     }
 
     fun saveAlarms(items: List<StationAlarm>) = save("alarms", items.map {
         JSONObject().put("trainNo", it.trainNo).put("trainName", it.trainName).put("startDate", it.startDate)
             .put("station", it.station).put("stationName", it.stationName).put("minutesBefore", it.minutesBefore).put("fired", it.fired)
-            .put("mode", it.mode).put("kmBefore", it.kmBefore).put("enabled", it.enabled).put("id", it.id).put("etaMs", it.etaMs)
+            .put("mode", it.mode).put("kmBefore", it.kmBefore).put("enabled", it.enabled).put("id", it.id).put("etaMs", it.etaMs).put("gentle", it.gentle)
     })
 
     fun upsertAlarm(a: StationAlarm) = saveAlarms(listOf(a) + alarms().filter { it.id != a.id })

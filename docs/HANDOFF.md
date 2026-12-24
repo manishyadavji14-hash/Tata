@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.9.2** (versionCode 27), 18 Dec 2026 (stability fixes from a code review; see "4.9.2" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.10.0** (versionCode 28), 18 Dec 2026 (see "4.10" below). Next planned: offline trip bundle, coach guide on the station map, more widgets, image share cards; then speedometer. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -236,6 +236,14 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 - Cancellation: `data/Safe.kt` adds `safely { }` (runCatching that rethrows cancellation but keeps timeouts as failures) and `rethrowIfCancelled()`. All `runCatching {` calls were replaced by `safely {` and every `catch (e: Exception)` / `Throwable` starts with `e.rethrowIfCancelled()`. **Use `safely`, not `runCatching`, in new code.**
 - `WebBridge`: host must be `irctc.co.in` or end in `.irctc.co.in`; `close()` destroys the WebView, and it closes itself after 2 min idle. `IrctcClient`: `bridgeUntil` instead of a permanent `useBridge` (30 min after a 403, 2 min after a network error); `close()`. `BackgroundWorker` uses one client per run and closes it.
 
+## 4.10: delay badges, transfer risk, alarm modes, true black, TalkBack
+
+- `ui/DelayBadge.kt`: `rememberDelayStat` (waits 700 ms on screen before asking, so fast scrolling costs nothing) and `DelayBadge` ("Usually on time" / "Avg +12m"). `DelayStats` now has one shared limit of 4 requests at once and remembers trains with no usable runs for 20 h. Badges on Find trains rows (boarding station), all-trains cards (From station) and One change legs.
+- One change: the first train's usual delay at the junction against the layover: red "risky" when avg ≥ layover − 15 min, amber when its worst run was longer than the layover, green "safe" otherwise.
+- Alarms: `StationAlarm.gentle` (silent wake-up: soft vibration pulses, screen brightening over 30 s and a pulsing circle in `AlarmRingActivity`, sound at 25% volume after 60 s) and `mode = "prev"` (rings when NTES says the train left the halt before the station, or the position is past it; the minutes-before time check stays as backup).
+- Theme `"black"`: `LivechartDark` with pure black backgrounds (`MainActivity`).
+- TalkBack: `contentDescription` on rake cars and the engine (`SeatUi`), berths and rake in `CoachLayoutDialog`, `BerthAvatar`, `MiniRake`, delay badges.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -253,4 +261,5 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 | 4.8.1 | 24 | `4e73e636…` | 30,127,088 | `d494a22` |
 | 4.9.0 | 25 | `d77aa3a6…` | 30,159,856 | `cdccd22` |
 | 4.9.1 | 26 | `e49cf7af…` | 30,159,852 | `012417a` |
-| **4.9.2** | 27 | `2771e3c07e6aaa411f5d956d20e339b9f10ef6630329d7d53a9c7c7dc6f48429` | 30,159,856 | `579382d` |
+| 4.9.2 | 27 | `2771e3c0…` | 30,159,856 | `579382d` |
+| **4.10.0** | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30176240 | see `git log` |

@@ -17,6 +17,10 @@ data class DelayStat(val station: String, val runs: Int, val avgMin: Int, val ma
  */
 object DelayStats {
     private const val KEEP_MS = 20 * 3600_000L
+    /** At most 4 NTES requests for delay history at once, whichever screen asks (lists can ask for many trains). */
+    private val gate = Semaphore(4)
+    /** Trains whose history had no usable runs: not asked again for 20 hours. */
+    private val none = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("delay_stats", Context.MODE_PRIVATE)
 
@@ -43,9 +47,9 @@ object DelayStats {
 
     suspend fun get(ctx: Context, ntes: NtesClient, trainNo: String, station: String, days: Int = 7): DelayStat? {
         cached(ctx, trainNo, station)?.let { return it }
+        none["$trainNo|$station"]?.let { if (System.currentTimeMillis() - it < KEEP_MS) return null }
         if (!Net.online(ctx)) return null
         val today = LocalDate.now(TimeUtil.IST)
-        val gate = Semaphore(3)
         val delays = coroutineScope {
             (1..days).map { k ->
                 async {
@@ -56,7 +60,7 @@ object DelayStats {
                 }
             }.awaitAll().filterNotNull()
         }
-        val s = summarise(station, delays) ?: return null
+        val s = summarise(station, delays) ?: run { none["$trainNo|$station"] = System.currentTimeMillis(); return null }
         prefs(ctx).edit().putString("$trainNo|$station", "${s.runs}|${s.avgMin}|${s.maxMin}|${s.onTime}|${s.checkedAt}").apply()
         return s
     }
