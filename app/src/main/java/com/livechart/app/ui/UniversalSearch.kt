@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,7 +33,7 @@ import com.livechart.app.data.StationDb
 fun UniversalSearchDialog(nav: MainViewModel, chart: AppViewModel, onDismiss: () -> Unit) {
     var q by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { chart.ensureTrainList(); runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { chart.ensureTrainList(); safely { focus.requestFocus() } }
     val text = q.trim()
     val digits = text.filter { it.isDigit() }
     val pair = remember(text) { if (text.length >= 5) AssistantBrain.stationPair(text) else null }

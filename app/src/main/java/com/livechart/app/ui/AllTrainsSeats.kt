@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -240,7 +242,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
                 if (list.isEmpty()) error = "No direct trains found between ${f.first} and ${tt.first}."
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = (e as? IrctcException)?.message ?: e.message
                 listedFor = null
                 return@launch
@@ -294,7 +296,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
                     launch {
                         gate.withPermit {
                             val no = ts.train.number
-                            val sch = schedules[no] ?: runCatching { irctc.schedule(no) }.getOrNull()?.also { schedules[no] = it }
+                            val sch = schedules[no] ?: safely { irctc.schedule(no) }.getOrNull()?.also { schedules[no] = it }
                             val bi = sch?.stations?.indexOfFirst { it.code == fromCode } ?: -1
                             val w = if (sch != null && bi >= 0) ChartWindow.of(sch, bi, day) else null
                             val runs = if (sch != null && bi >= 0) sch.runsOnDate(bi, day) else null
@@ -460,7 +462,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
                 var sv: SavedChart = saved
                 if (!sv.fresh) {
                     update(no) { it.copy(message = "Checking for a newer chart…") }
-                    val comp = withTimeoutOrNull(20_000) { runCatching { irctc.composition(no, day.toString(), fromCode) }.getOrNull() }
+                    val comp = withTimeoutOrNull(20_000) { safely { irctc.composition(no, day.toString(), fromCode) }.getOrNull() }
                     if (comp != null && !ChartCache.sameChart(comp, sv.comp)) {
                         // A newer chart is out: read it. The seats on screen stay until it is ready.
                         readChart(no, s, b, d, want, comp, null)
@@ -483,7 +485,7 @@ class AllSeatsViewModel(app: Application) : AndroidViewModel(app) {
             readChart(no, s, b, d, want, null, saved)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             val m = (e as? IrctcException)?.message ?: e.message.orEmpty()
             update(no) {
                 if (it.readAt != null) it.copy(state = CheckState.Done, updating = false, message = null, warning = m)
@@ -563,7 +565,7 @@ fun AllTrainsSeatsScreen(nav: MainViewModel, chart: AppViewModel, route: Route.S
         val rt = route.to?.let { named(it, route.toName) }
         if (rf != null) vm.from = rf else if (vm.from == null) vm.from = nav.journeyFrom
         if (rt != null) vm.to = rt else if (vm.to == null) vm.to = nav.journeyTo
-        route.date?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull()?.let { vm.date = it } }
+        route.date?.let { d -> safely { LocalDate.parse(d) }.getOrNull()?.let { vm.date = it } }
         val f = vm.from; val tt = vm.to
         // The list loads by itself; seats are checked when asked (or straight away when the opener asked for it).
         if (f != null && tt != null) {

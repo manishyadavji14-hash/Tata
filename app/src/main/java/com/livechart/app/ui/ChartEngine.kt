@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import com.livechart.app.data.CoachBerth
 import com.livechart.app.data.Composition
 import com.livechart.app.data.IrctcClient
@@ -135,7 +137,7 @@ object ChartEngine {
                                     emptyList()
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
-                                } catch (e: Exception) {
+                                } catch (e: Exception) { e.rethrowIfCancelled();
                                     failed = true
                                     emptyList()
                                 }
@@ -175,7 +177,7 @@ object ChartEngine {
                                 synchronized(lock) { inFlight += c.name }
                                 emit(p.copy(inFlight = inFlight.toSet(), message = "Reading coach ${c.name} · ${p.coachesDone} of ${coaches.size} done"))
                                 val list = withTimeoutOrNull(PER_CALL_MS) {
-                                    try { client.coachLayout(trainNo, boardCode, comp, c.name, c.cls) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                                    try { client.coachLayout(trainNo, boardCode, comp, c.name, c.cls) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.rethrowIfCancelled(); null }
                                 }
                                 val snapshot: ChartRead
                                 synchronized(lock) {

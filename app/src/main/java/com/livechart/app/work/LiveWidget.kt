@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -133,7 +135,7 @@ class WidgetWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             val no = LiveWidget.trainFor(ctx, id)
             if (no == null) { mgr.updateAppWidget(id, LiveWidget.render(ctx, id, null, null)); continue }
             val s = cache.getOrPut(no) {
-                runCatching {
+                safely {
                     val (_, inst) = ntes.instances(no)
                     val sd = inst.firstOrNull { it.status == 1 }?.startDate ?: inst.firstOrNull { it.status == 0 }?.startDate ?: inst.firstOrNull()?.startDate
                         ?: NtesClient.date(java.time.LocalDate.now())

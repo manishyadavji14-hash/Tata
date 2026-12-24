@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.getValue
@@ -135,7 +137,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val list = client.coachLayout(trainNo, r.code(r.boardIdx), r.composition, coach, cls)
                 coachCharts = coachCharts + (key to list)
                 coachErrors = coachErrors - key
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 coachErrors = coachErrors + (key to (e.message ?: "Could not load coach"))
             } finally {
                 coachLoading = coachLoading - key
@@ -157,12 +159,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var scheduleJob: Job? = null
 
     fun refreshTrainList() {
-        viewModelScope.launch { runCatching { trainList = client.trainList(force = true) } }
+        viewModelScope.launch { safely { trainList = client.trainList(force = true) } }
     }
 
     fun ensureTrainList() {
         if (trainList.isNotEmpty()) return
-        viewModelScope.launch { runCatching { trainList = client.trainList() } }
+        viewModelScope.launch { safely { trainList = client.trainList() } }
     }
 
     init {
@@ -234,7 +236,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 opening = false
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 scheduleError = "Could not load route: ${e.message}"
                 opening = false
             } finally {
@@ -309,7 +311,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun rememberJourney(s: Schedule, bi: Int, di: Int) {
         val board = s.stations[bi]
         val src = s.stations[0]
-        val srcMs = runCatching {
+        val srcMs = safely {
             val srcDate = date.minusDays((board.day - 1).toLong().coerceAtLeast(0))
             java.time.LocalDateTime.of(srcDate, java.time.LocalTime.parse(TimeUtil.hhmm(src.departure)))
                 .atZone(TimeUtil.IST).toInstant().toEpochMilli()
@@ -371,7 +373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 source = source?.copy(classes = null, check = if (ns.final) ChartCheck.Final else ChartCheck.NoNewer, checkedAt = now)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 if (id == scanId) error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
             } finally {
                 if (id == scanId) loading = false
@@ -453,7 +455,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 if (id == scanId) error = (e as? IrctcException)?.message ?: "Something went wrong: ${e.message}"
             } finally {
                 if (id == scanId) loading = false
@@ -499,7 +501,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A finished read has every coach chart it could get; while reading, charts are added as they come.
         coachCharts = if (partial) coachCharts + read.coachCharts else read.coachCharts
         if (!partial) {
-            result?.let { r -> runCatching { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
+            result?.let { r -> safely { com.livechart.app.data.AiMemory.saveChart(getApplication(), ChartFacts.build(r)) } }
             loadProgress = loadProgress.copy(step = 5, percent = 100, message = "Done")
         }
     }
@@ -573,7 +575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (prev.fresh) return
         source = source?.copy(check = ChartCheck.Checking)
-        val comp = kotlinx.coroutines.withTimeoutOrNull(20_000) { runCatching { client.composition(trainNo, date.toString(), board) }.getOrNull() }
+        val comp = kotlinx.coroutines.withTimeoutOrNull(20_000) { safely { client.composition(trainNo, date.toString(), board) }.getOrNull() }
         if (id != scanId) return
         when {
             comp == null -> source = source?.copy(check = ChartCheck.CheckFailed)
@@ -658,7 +660,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             if (id == scanId) {
                 error = "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
                 markReadFailed(prev)
@@ -691,7 +693,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         suspend fun fare(cls: String): Int? {
             val k = "$trainNo|$date|${r.code(r.boardIdx)}|${r.code(r.destIdx)}|$cls"
             if (k in fares) return fares[k]
-            val v = runCatching { client.fare(trainNo, date, r.code(r.boardIdx), r.code(r.destIdx), cls).totalFare.toDoubleOrNull()?.toInt() }.getOrNull()
+            val v = safely { client.fare(trainNo, date, r.code(r.boardIdx), r.code(r.destIdx), cls).totalFare.toDoubleOrNull()?.toInt() }.getOrNull()
             fares[k] = v
             return v
         }
@@ -712,8 +714,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveStops = emptyMap()
         val no = trainNo
         viewModelScope.launch {
-            val sd = runCatching { LocalDate.parse(comp.trainStartDate.take(10)) }.getOrNull() ?: return@launch
-            val st = runCatching { Ntes.client.liveStatus(no, com.livechart.app.data.NtesClient.date(sd), keep = true) }.getOrNull() ?: return@launch
+            val sd = safely { LocalDate.parse(comp.trainStartDate.take(10)) }.getOrNull() ?: return@launch
+            val st = safely { Ntes.client.liveStatus(no, com.livechart.app.data.NtesClient.date(sd), keep = true) }.getOrNull() ?: return@launch
             if (liveStopsKey == key) liveStops = st.stops.associateBy { it.code }
         }
     }

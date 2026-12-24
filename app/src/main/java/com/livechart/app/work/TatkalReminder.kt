@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -41,10 +43,10 @@ object Tatkal {
     private fun arm(ctx: Context, r: TatkalReminder) {
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = pending(ctx, r)
-        runCatching {
+        safely {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, pi)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, pi)
-        }.onFailure { runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, pi) } }
+        }.onFailure { safely { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.at, pi) } }
     }
 
     fun set(ctx: Context, r: TatkalReminder) {
@@ -92,6 +94,6 @@ class TatkalReceiver : BroadcastReceiver() {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(intent.getStringExtra("key").hashCode(), n) }
+        safely { NotificationManagerCompat.from(ctx).notify(intent.getStringExtra("key").hashCode(), n) }
     }
 }

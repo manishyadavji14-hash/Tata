@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -52,7 +54,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val today = java.time.LocalDate.now(com.livechart.app.data.TimeUtil.IST)
             fun near(d: java.time.LocalDate?) = d != null && !d.isBefore(today.minusDays(1)) && !d.isAfter(today.plusDays(2))
             return store.alarms().any { it.active } || store.watches().any { it.active } ||
-                store.journeys().any { (it.srcDepartureMs > 0 && it.srcDepartureMs in (now - 36 * 3600_000L)..(now + 36 * 3600_000L)) || near(runCatching { java.time.LocalDate.parse(it.date) }.getOrNull()) } ||
+                store.journeys().any { (it.srcDepartureMs > 0 && it.srcDepartureMs in (now - 36 * 3600_000L)..(now + 36 * 3600_000L)) || near(safely { java.time.LocalDate.parse(it.date) }.getOrNull()) } ||
                 store.trips().any { near(com.livechart.app.ui.parsePnrDate(it.date)) }
         }
 
@@ -80,7 +82,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val left = minOf(ONE_READ_MS, timeLeft())
         if (left < 30_000) return null
         return kotlinx.coroutines.withTimeoutOrNull(left) {
-            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.rethrowIfCancelled(); null }
         }
     }
 
@@ -93,9 +95,11 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         fun t(s: String) = Lang.t(hi, s)
         val now = System.currentTimeMillis()
 
-        val irctc by lazy { IrctcClient(applicationContext) }
+        // One IRCTC client for the whole run, closed at the end so its WebView (if any) is freed.
+        val irctc = IrctcClient(applicationContext)
+        try {
         // Charts of journeys that are over are of no use: delete them (routes are saved, so this needs no network).
-        runCatching { com.livechart.app.ui.ChartCache.pruneFinished(applicationContext) { com.livechart.app.ui.destFor(store, it) } }
+        safely { com.livechart.app.ui.ChartCache.pruneFinished(applicationContext) { com.livechart.app.ui.destFor(store, it) } }
         // The worker may run in a fresh process: read the comfort choice from the phone, not from memory.
         val comfort = ComfortPrefs.load(applicationContext)
 
@@ -107,8 +111,8 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 val windowOpen = j.srcDepartureMs == 0L || now >= j.srcDepartureMs - 10 * 3600_000L
                 val notGone = j.srcDepartureMs == 0L || now <= j.srcDepartureMs + 36 * 3600_000L
                 if (!j.alert || j.alerted || !windowOpen || !notGone) return@map j
-                val comp = runCatching { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: return@map j
-                val date = runCatching { LocalDate.parse(j.date) }.getOrNull()
+                val comp = safely { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: return@map j
+                val date = safely { LocalDate.parse(j.date) }.getOrNull()
                 val out = if (date == null) null else timed {
                     ChartReader.ensure(applicationContext, irctc, j.trainNo, date, j.from, j.to, comfort.classes.takeIf { it.isNotEmpty() }, comp)
                 }
@@ -131,31 +135,31 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         // 1a) Chart 2 for journeys already told about chart 1: what changed (berths freed and taken).
-        runCatching { checkChart2(store, irctc, comfort, hi) }
+        safely { checkChart2(store, irctc, comfort, hi) }
 
         // 1b) Seat watches.
-        runCatching { checkWatches(store, irctc, hi) }
+        safely { checkWatches(store, irctc, hi) }
 
         // 1c) PNR follow-up after the chart.
-        runCatching { checkPnrs(store, irctc, hi) }
+        safely { checkPnrs(store, irctc, hi) }
 
         // 2) Station alarms and the journey-day notification run in AlarmService (works with the screen off).
         AlarmService.sync(applicationContext)
         // If Android did not let the service start from the background, the worker keeps the journey-day
         // notification (every 15 minutes) and the platform-change alert going itself.
-        if (!AlarmService.running) runCatching {
+        if (!AlarmService.running) safely {
             val info = JourneyDay.update(applicationContext, NtesClient())
             if (info != null) Notifier.showOngoing(applicationContext, JourneyDay.NOTIFICATION_ID, info.title, info.text, mapOf("open" to "live", "trainNo" to info.journey.trainNo))
             else Notifier.cancel(applicationContext, JourneyDay.NOTIFICATION_ID)
         }
 
         // 4) Daily: new special trains, and cancellation/diversion changes for trains you follow.
-        runCatching { checkAlerts(store, hi) }
+        safely { checkAlerts(store, hi, irctc) }
 
         // 3) Journey reminders: ~1 hour before departure from the boarding station.
         if (store.journeyReminders) {
             val updated = store.journeys().map { j ->
-                val dep = runCatching {
+                val dep = safely {
                     java.time.LocalDateTime.of(LocalDate.parse(j.date), java.time.LocalTime.parse(TimeUtil.hhmm(j.departure)))
                         .atZone(TimeUtil.IST).toInstant()
                 }.getOrNull() ?: return@map j
@@ -176,6 +180,9 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             store.saveJourneys(updated)
         }
         return Result.success()
+        } finally {
+            irctc.close()
+        }
     }
 
     /**
@@ -189,15 +196,15 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val told = HashSet<String>()
         for (j in due) {
             if (timeLeft() < 30_000) break
-            val date = runCatching { LocalDate.parse(j.date) }.getOrNull() ?: continue
+            val date = safely { LocalDate.parse(j.date) }.getOrNull() ?: continue
             val dep = JourneyDay.leaves(j)?.atZone(com.livechart.app.data.TimeUtil.IST)?.toInstant()?.toEpochMilli()
             // Past the boarding time (plus a late margin): nothing more to say.
             if (dep != null && now > dep + 3 * 3600_000L) { told += j.key; continue }
-            val comp = runCatching { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: continue
+            val comp = safely { irctc.composition(j.trainNo, j.date, j.from) }.getOrNull() ?: continue
             if (comp.chartTwoDate == null) continue
             val before = com.livechart.app.ui.ChartCache.get(applicationContext, j.trainNo, date, j.from)
             val want = comfort.classes.takeIf { it.isNotEmpty() }
-            val s = runCatching { irctc.schedule(j.trainNo) }.getOrNull() ?: continue
+            val s = safely { irctc.schedule(j.trainNo) }.getOrNull() ?: continue
             val b = s.stations.indexOfFirst { it.code == j.from }
             val d = s.stations.indexOfFirst { it.code == j.to }
             if (b < 0 || d <= b) { told += j.key; continue }
@@ -227,8 +234,8 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         fun t(x: String) = Lang.t(hi, x)
         for (w in store.watches().filter { it.active }) {
             if (timeLeft() < 30_000) break
-            val date = runCatching { LocalDate.parse(w.date) }.getOrNull() ?: continue
-            val s = runCatching { irctc.schedule(w.trainNo) }.getOrNull() ?: continue
+            val date = safely { LocalDate.parse(w.date) }.getOrNull() ?: continue
+            val s = safely { irctc.schedule(w.trainNo) }.getOrNull() ?: continue
             val b = s.stations.indexOfFirst { it.code == w.from }
             if (b < 0) continue
             val win = ChartWindow.of(s, b, date)
@@ -237,7 +244,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 continue
             }
             if (win.state == ChartWindow.State.NotYet) continue
-            val comp = runCatching { irctc.composition(w.trainNo, w.date, w.from) }.getOrNull() ?: continue
+            val comp = safely { irctc.composition(w.trainNo, w.date, w.from) }.getOrNull() ?: continue
             val key = ChartReader.chartKey(comp)
             if (key == w.chartKey) {
                 store.updateWatch(w.id) { it.copy(checkedAt = System.currentTimeMillis()) }
@@ -275,12 +282,12 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val date = com.livechart.app.ui.parsePnrDate(tr.date) ?: continue
             val flag = "pnrchart:${tr.pnr}|$date"
             if (store.flag(flag)) continue
-            val s = runCatching { irctc.schedule(tr.trainNo) }.getOrNull() ?: continue
+            val s = safely { irctc.schedule(tr.trainNo) }.getOrNull() ?: continue
             val b = s.stations.indexOfFirst { it.code == tr.from }
             if (b < 0) continue
             val win = ChartWindow.of(s, b, date)
             if (win.state != ChartWindow.State.Ready) continue
-            val comp = runCatching { irctc.composition(tr.trainNo, date.toString(), tr.from) }.getOrNull() ?: continue
+            val comp = safely { irctc.composition(tr.trainNo, date.toString(), tr.from) }.getOrNull() ?: continue
             val cls = tr.cls.trim().uppercase()
             val out = if (cls.isEmpty() || tr.to.isBlank()) null else timed {
                 ChartReader.ensure(applicationContext, irctc, tr.trainNo, date, tr.from, tr.to, setOf(cls), comp)
@@ -297,15 +304,14 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         }
     }
 
-    private suspend fun checkAlerts(store: LocalStore, hi: Boolean) {
+    private suspend fun checkAlerts(store: LocalStore, hi: Boolean, irctc: IrctcClient) {
         fun t(x: String) = Lang.t(hi, x)
         val prefs = applicationContext.getSharedPreferences("train_alerts", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("lastDaily", 0L) < 6 * 3600_000L) return
         prefs.edit().putLong("lastDaily", now).apply()
 
-        val irctc = IrctcClient(applicationContext)
-        runCatching { irctc.trainList(force = true) }
+        safely { irctc.trainList(force = true) }
         val fresh = irctc.lastNewSpecials
         if (fresh.isNotEmpty()) {
             Notifier.show(

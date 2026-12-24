@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -104,7 +106,7 @@ class SpecialsViewModel(app: Application) : AndroidViewModel(app) {
                 checkDate()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 routeError = e.message ?: "Could not reach NTES."
             } finally {
                 routeLoading = false
@@ -126,7 +128,7 @@ class SpecialsViewModel(app: Application) : AndroidViewModel(app) {
         val f = from ?: return; val t = to ?: return
         val list = route ?: return
         val day = date
-        val booked = runCatching { irctc.trainsBetween(f.first, t.first, day).map { it.number }.toSet() }.getOrNull()
+        val booked = safely { irctc.trainsBetween(f.first, t.first, day).map { it.number }.toSet() }.getOrNull()
         if (booked != null && booked.isNotEmpty()) {
             byWeekday = false
             onDate = list.associate { it.number to (it.number in booked) }
@@ -136,7 +138,7 @@ class SpecialsViewModel(app: Application) : AndroidViewModel(app) {
         val out = HashMap<String, Boolean>()
         list.forEach { tr ->
             gate.withPermit {
-                val s = runCatching { irctc.schedule(tr.number) }.getOrNull() ?: return@withPermit
+                val s = safely { irctc.schedule(tr.number) }.getOrNull() ?: return@withPermit
                 val i = s.stations.indexOfFirst { it.code == f.first }
                 s.runsOnDate(i, day)?.let { out[tr.number] = it }
             }
@@ -152,7 +154,7 @@ class SpecialsViewModel(app: Application) : AndroidViewModel(app) {
             runsAt[no] = System.currentTimeMillis()
             checking = checking + no
             viewModelScope.launch {
-                val st = gate.withPermit { runCatching { runStateOf(Ntes.client.instances(no).second, today) }.getOrNull() }
+                val st = gate.withPermit { safely { runStateOf(Ntes.client.instances(no).second, today) }.getOrNull() }
                 if (st != null) runs = runs + (no to st) else runsAt.remove(no)
                 checking = checking - no
             }

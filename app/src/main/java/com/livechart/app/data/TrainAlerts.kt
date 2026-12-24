@@ -121,7 +121,7 @@ object TrainAlerts {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("train_alerts", Context.MODE_PRIVATE)
 
-    fun cached(ctx: Context, trainNo: String): TrainException? = runCatching {
+    fun cached(ctx: Context, trainNo: String): TrainException? = safely {
         val o = JSONObject(prefs(ctx).getString(trainNo, null) ?: return null)
         TrainException(trainNo, ExcpKind.valueOf(o.getString("kind")), o.getJSONArray("lines").let { a -> (0 until a.length()).map { a.getString(it) } }, o.getLong("at"))
     }.getOrNull()
@@ -134,7 +134,7 @@ object TrainAlerts {
     suspend fun get(ctx: Context, ntes: NtesClient, trainNo: String, force: Boolean = false): TrainException? {
         val c = cached(ctx, trainNo)
         if (!force && c != null && System.currentTimeMillis() - c.checkedAt < 3 * 3600_000L) return c
-        return runCatching { check(ntes, trainNo) }.getOrNull()?.also { save(ctx, it) } ?: c
+        return safely { check(ntes, trainNo) }.getOrNull()?.also { save(ctx, it) } ?: c
     }
 
     // ------------------------------------------------------------- special trains

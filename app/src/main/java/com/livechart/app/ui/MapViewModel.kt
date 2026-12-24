@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -196,7 +198,7 @@ class MapViewModel : ViewModel() {
         if (trainNo in routes) return
         val c = statusCache[trainNo] ?: return
         viewModelScope.launch {
-            val full = runCatching { gate.withPermit { Ntes.client.fullRoute(trainNo, c.status.startDate) } }.getOrDefault(emptyMap())
+            val full = safely { gate.withPermit { Ntes.client.fullRoute(trainNo, c.status.startDate) } }.getOrDefault(emptyMap())
             routes = routes + (trainNo to com.livechart.app.data.GpsTrack.points(c.status, full))
         }
     }
@@ -314,7 +316,7 @@ class MapViewModel : ViewModel() {
             if (statusCache.isEmpty() && sightings.isEmpty()) error = if (v.zoom < 6) "Zoom in on a region to load the trains there." else "No running trains found here yet. Try zooming or Refresh."
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             error = e.message
         } finally {
             loading = false
@@ -356,7 +358,7 @@ class MapViewModel : ViewModel() {
     private suspend fun board(code: String): List<Pair<String, String>> {
         boardCache[code]?.let { (t, l) -> if (System.currentTimeMillis() - t < 5 * 60_000) return l }
         val now = System.currentTimeMillis()
-        val list = runCatching {
+        val list = safely {
             gate.withPermit { Ntes.client.trainsAtStation(code, 2, null).second }
                 .onEach { bt -> (bt.type.ifBlank { bt.typeDesc }).takeIf { it.isNotBlank() }?.let { types[bt.number] = it } }
                 .filterNot { it.cancelled }
@@ -385,7 +387,7 @@ class MapViewModel : ViewModel() {
             todo.map { (no, sd) ->
                 launch {
                     gate.withPermit {
-                        val ok = runCatching {
+                        val ok = safely {
                             val start = sd ?: Ntes.client.instances(no).second.firstOrNull { it.status == 1 }?.startDate
                             if (start == null) null else Ntes.client.liveStatus(no, start)
                         }.getOrNull()
@@ -478,8 +480,8 @@ class MapViewModel : ViewModel() {
             val backward = LinkedHashSet<String>()
             kotlinx.coroutines.coroutineScope {
                 keys.zipWithNext().forEach { (a, b) ->
-                    launch { runCatching { gate.withPermit { Ntes.client.trainsBetween(a, b) } }.getOrNull()?.forEach { onward += it.number } }
-                    launch { runCatching { gate.withPermit { Ntes.client.trainsBetween(b, a) } }.getOrNull()?.forEach { backward += it.number } }
+                    launch { safely { gate.withPermit { Ntes.client.trainsBetween(a, b) } }.getOrNull()?.forEach { onward += it.number } }
+                    launch { safely { gate.withPermit { Ntes.client.trainsBetween(b, a) } }.getOrNull()?.forEach { backward += it.number } }
                 }
             }
             backward.removeAll(onward)

@@ -50,7 +50,7 @@ object DelayStats {
             (1..days).map { k ->
                 async {
                     gate.withPermit {
-                        runCatching { ntes.liveStatus(trainNo, NtesClient.date(today.minusDays(k.toLong()))) }.getOrNull()
+                        safely { ntes.liveStatus(trainNo, NtesClient.date(today.minusDays(k.toLong()))) }.getOrNull()
                             ?.stops?.firstOrNull { it.code == station }?.let { delayAt(it) }
                     }
                 }

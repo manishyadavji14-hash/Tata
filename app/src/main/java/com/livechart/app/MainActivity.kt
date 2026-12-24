@@ -1,5 +1,7 @@
 package com.livechart.app
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -125,7 +127,7 @@ class MainActivity : ComponentActivity() {
             "chart" -> {
                 chart.prefill(
                     train, intent.getStringExtra("from"), intent.getStringExtra("to"),
-                    intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, null, autoSearch = true,
+                    intent.getStringExtra("date")?.let { safely { LocalDate.parse(it) }.getOrNull() }, null, autoSearch = true,
                 )
                 nav.goTab(Tab.Seats)
             }

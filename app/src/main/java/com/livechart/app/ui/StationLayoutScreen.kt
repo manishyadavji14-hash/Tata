@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Paint
@@ -107,7 +109,7 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(route.code, reload) {
         loading = true; error = null
-        try { layout = StationLayouts.get(ctx, route.code, force = reload > 0) } catch (e: Exception) { error = e.message } finally { loading = false }
+        try { layout = StationLayouts.get(ctx, route.code, force = reload > 0) } catch (e: Exception) { e.rethrowIfCancelled(); error = e.message } finally { loading = false }
     }
     var me by remember { mutableStateOf<LatLon?>(null) }
     val locate = rememberLocationEnabler()
@@ -216,7 +218,7 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
     }
     LaunchedEffect(focusPf) { focusPf?.let { mapView.controller.animateTo(GeoPoint(it.centre.first, it.centre.second), 18.0, 500L) } }
     LaunchedEffect(way) { way?.takeIf { it.points.size > 1 }?.let { w ->
-        runCatching { mapView.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPoints(w.points.map { GeoPoint(it.first, it.second) }).increaseByScale(1.5f), true, 80) }
+        safely { mapView.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPoints(w.points.map { GeoPoint(it.first, it.second) }).increaseByScale(1.5f), true, 80) }
     } }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

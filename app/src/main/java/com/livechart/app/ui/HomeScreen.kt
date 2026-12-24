@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -206,8 +208,8 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
             // Finished journeys are cleared first, so the count only has charts that are still of use.
             val savedN by androidx.compose.runtime.produceState(0, nav.journeys) {
                 val st = com.livechart.app.data.LocalStore(ctxH)
-                runCatching { ChartCache.pruneFinished(ctxH) { destFor(st, it) } }
-                value = runCatching { ChartCache.count(ctxH) }.getOrDefault(0)
+                safely { ChartCache.pruneFinished(ctxH) { destFor(st, it) } }
+                value = safely { ChartCache.count(ctxH) }.getOrDefault(0)
             }
             val parts = listOfNotNull(
                 upcoming.size.takeIf { it > 0 }?.let { t("{0} charts coming up").withArgs("$it") },
@@ -335,7 +337,7 @@ private fun ChartComingRow(j: RecentJourney, nav: MainViewModel, chart: AppViewM
     val chartAt = srcDep?.let { ChartWindow.chartTime(it) }
     val open = chartAt == null || !now.isBefore(chartAt)
     val tf = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
-    val leaves = runCatching { LocalDate.parse(j.date).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)) }.getOrDefault(j.date) +
+    val leaves = safely { LocalDate.parse(j.date).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)) }.getOrDefault(j.date) +
         (j.departure.takeIf { it.isNotBlank() }?.let { " ${t("at")} " + TimeUtil.hhmmTo12h(it) } ?: "")
     Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         // The train itself opens its live status, with the journey so "Vacant seats" there searches it.
@@ -355,7 +357,7 @@ private fun ChartComingRow(j: RecentJourney, nav: MainViewModel, chart: AppViewM
         }
         if (open) {
             Surface(onClick = {
-                chart.prefill(j.trainNo, j.from, j.to, runCatching { LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
+                chart.prefill(j.trainNo, j.from, j.to, safely { LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
                 nav.goTab(Tab.Seats)
             }, shape = RoundedCornerShape(50), color = Brand.green, shadowElevation = 2.dp) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -433,7 +435,7 @@ private fun RecentTrainShortcuts(nav: MainViewModel, chart: AppViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { tile ->
                     val x = live.info[tile.no]
-                    val seatsDay = tile.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.takeIf { !it.isBefore(today) }
+                    val seatsDay = tile.date?.let { safely { LocalDate.parse(it) }.getOrNull() }?.takeIf { !it.isBefore(today) }
                     Surface(
                         shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = if (isDarkUi()) 0.dp else 2.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),

@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -40,6 +42,7 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Steadier station alarms on Android 14 and 15, less battery and data use, faster IRCTC requests",
     "Many more trains on the map: every train due at about 45 big stations is shown",
     "Station layout: platforms, foot overbridges, entry and exit gates, and the walk to your platform",
     "Train map: search any train, show or hide train types, follow a train, swipe up for live status",
@@ -61,7 +64,7 @@ val WHATS_NEW = listOf(
 )
 
 fun openLink(ctx: Context, url: String) {
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    safely { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 /** Home: "Livechart 4.7.0 is ready" with a download button, until the user installs it or closes the card. */
@@ -131,7 +134,7 @@ fun AboutScreen(nav: MainViewModel) {
                     OutlinedButton(onClick = {
                         checking = true
                         scope.launch {
-                            val x = runCatching { UpdateChecker.check(ctx, BuildConfig.VERSION_CODE, force = true) }
+                            val x = safely { UpdateChecker.check(ctx, BuildConfig.VERSION_CODE, force = true) }
                             update = x.getOrNull()
                             result = if (x.isFailure) failed else if (update == null) latest else null
                             checking = false

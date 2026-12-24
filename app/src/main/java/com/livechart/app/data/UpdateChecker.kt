@@ -26,7 +26,7 @@ object UpdateChecker {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
 
-    fun parse(text: String): AppUpdate? = runCatching {
+    fun parse(text: String): AppUpdate? = safely {
         val o = JSONObject(text)
         val notes = o.optJSONArray("notes")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
         AppUpdate(o.getInt("versionCode"), o.optString("versionName"), notes, o.optString("apk").ifBlank { APK_URL }, o.optLong("size"))
@@ -42,7 +42,7 @@ object UpdateChecker {
         if (!force && fresh) return cached(ctx)?.takeIf { it.versionCode > installed }
         if (!Net.online(ctx)) return cached(ctx)?.takeIf { it.versionCode > installed }
         val text = withContext(Dispatchers.IO) {
-            runCatching {
+            safely {
                 http.newCall(Request.Builder().url(VERSION_URL + "?t=" + System.currentTimeMillis() / 60_000).build()).execute().use { r ->
                     if (r.isSuccessful) r.body?.string() else null
                 }

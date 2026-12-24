@@ -29,8 +29,16 @@ class IrctcClient(context: Context) {
     private val appContext = context.applicationContext
     private val bridge = WebBridge(appContext)
 
+    /**
+     * Until when requests go through the WebView. A firewall refusal (HTTP 403) switches for 30 minutes; a network
+     * error only for 2 minutes, so one bad moment does not make every later request slow.
+     */
     @Volatile
-    private var useBridge = false
+    private var bridgeUntil = 0L
+    private val useBridge get() = System.currentTimeMillis() < bridgeUntil
+
+    /** Frees the WebView, if one was made. Call when a short-lived client (for example in the worker) is done. */
+    fun close() = bridge.close()
 
     // callTimeout caps a whole request, so a server that answers byte by byte cannot hold a scan forever.
     private val http = OkHttpClient.Builder()
@@ -90,12 +98,13 @@ class IrctcClient(context: Context) {
             } catch (e: IOException) {
                 null
             }
-            if (result == null || isBlocked(result)) useBridge = true
+            if (result == null) bridgeUntil = System.currentTimeMillis() + 2 * 60_000L
+            else if (isBlocked(result)) bridgeUntil = System.currentTimeMillis() + 30 * 60_000L
         }
         if (useBridge) {
             result = try {
                 bridge.fetch(method, url, headers, body)
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 throw RetryableException("Could not reach IRCTC. Check your internet connection and try again.")
             }
         }
@@ -145,7 +154,7 @@ class IrctcClient(context: Context) {
     private fun parseObject(text: String, what: String): JSONObject {
         val obj = try {
             JSONObject(text)
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             throw IrctcException("IRCTC sent an unexpected reply for $what. Try again in a minute.")
         }
         val err = obj.optString("error").takeIf { it.isNotBlank() && it != "null" }
@@ -166,7 +175,7 @@ class IrctcClient(context: Context) {
             } else null
         }
         val text = cached ?: send("GET", "/eticketing/trainList", emptyMap(), null).also { body ->
-            withContext(Dispatchers.IO) { runCatching { trainListFile.writeText(body) } }
+            withContext(Dispatchers.IO) { safely { trainListFile.writeText(body) } }
         }
         val out = LinkedHashMap<String, TrainListItem>()
         Regex("""(\d{4,5})\s*-\s*([^",\]\n\r]+)""").findAll(text).forEach { m ->
@@ -174,7 +183,7 @@ class IrctcClient(context: Context) {
             if (no !in out) out[no] = TrainListItem(no, m.groupValues[2].trim())
         }
         val list = out.values.toList()
-        if (cached == null) runCatching { lastNewSpecials = TrainAlerts.updateSpecials(appContext, list) }
+        if (cached == null) safely { lastNewSpecials = TrainAlerts.updateSpecials(appContext, list) }
         return list
     }
 
@@ -194,9 +203,9 @@ class IrctcClient(context: Context) {
     suspend fun schedule(trainNo: String, force: Boolean = false): Schedule {
         val f = File(scheduleDir, "$trainNo.json")
         val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 3L * 24 * 3600 * 1000
-        if (!force && fresh) runCatching { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
+        if (!force && fresh) safely { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
         // Offline: the saved route at once, instead of four failed attempts and the WebView.
-        if (f.exists() && !Net.online(appContext)) runCatching { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
+        if (f.exists() && !Net.online(appContext)) safely { return parseSchedule(trainNo, withContext(Dispatchers.IO) { f.readText() }) }
         val text = try {
             send(
                 "GET",
@@ -209,7 +218,7 @@ class IrctcClient(context: Context) {
             throw e
         }
         val s = parseSchedule(trainNo, text)
-        withContext(Dispatchers.IO) { runCatching { f.writeText(text) } }
+        withContext(Dispatchers.IO) { safely { f.writeText(text) } }
         return s
     }
 

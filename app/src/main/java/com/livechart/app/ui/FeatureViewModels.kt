@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
@@ -66,7 +68,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         viewModelScope.launch {
             val found = HashMap<String, String>()
             for (code in missing) {
-                runCatching { Ntes.client.findStations(code) }.getOrNull()
+                safely { Ntes.client.findStations(code) }.getOrNull()
                     ?.firstOrNull { it.code.equals(code, true) }
                     ?.let { found[code] = com.livechart.app.data.StationDb.titleCase(it.name) }
             }
@@ -92,12 +94,25 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     ?: list.firstOrNull { it.status != 0 }?.startDate
                     ?: list.firstOrNull()?.startDate
                     ?: NtesClient.date(LocalDate.now())
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 startDate = date ?: NtesClient.date(LocalDate.now())
             }
             load()
-            startPolling()
+            if (visible) startPolling()
         }
+    }
+
+    /** True while the live status screen of this train is on screen (and the app is open). */
+    private var visible = false
+
+    /**
+     * The screen calls this when it shows and hides. Polling NTES every 30 s only happens while it is visible, or while
+     * the train is tracked in the notification bar; otherwise every train ever opened would keep polling.
+     */
+    fun setVisible(on: Boolean) {
+        visible = on
+        if (on) { if (status != null && poll?.isActive != true) { viewModelScope.launch { load(quiet = true) }; startPolling() } }
+        else if (!tracking) { poll?.cancel(); poll = null }
     }
 
     fun selectDate(d: String) {
@@ -113,7 +128,11 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
 
     fun toggleTracking() {
         tracking = !tracking
-        if (tracking) status?.let { postTracking(it) } else com.livechart.app.work.Notifier.cancel(getApplication(), trackingId())
+        if (tracking) { status?.let { postTracking(it) }; if (poll?.isActive != true) startPolling() }
+        else {
+            com.livechart.app.work.Notifier.cancel(getApplication(), trackingId())
+            if (!visible) { poll?.cancel(); poll = null }
+        }
     }
 
     private fun trackingId() = ("track" + trainNo).hashCode()
@@ -154,7 +173,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         loading = true
         if (!quiet) error = null
         try {
-            if (route.isEmpty()) route = runCatching { Ntes.client.fullRoute(trainNo, startDate, keep = true) }.getOrDefault(emptyMap())
+            if (route.isEmpty()) route = safely { Ntes.client.fullRoute(trainNo, startDate, keep = true) }.getOrDefault(emptyMap())
             if (route.isNotEmpty() && extraNames.isEmpty()) fillNames()
             val st = Ntes.client.liveStatus(trainNo, startDate, keep = true)
             // A saved copy never replaces a newer live one already on screen.
@@ -166,7 +185,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             if (st.savedAt > 0) return
             if (tracking) postTracking(st)
             com.livechart.app.work.LiveWidget.pushStatus(getApplication(), st)
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             if (!quiet || status == null) error = msg(e)
         } finally {
             loading = false
@@ -189,7 +208,7 @@ class LiveViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             val dates = (0 until days).map { NtesClient.date(today.minusDays(it.toLong())) }
             val out = LinkedHashMap<String, LiveStatus?>()
             for (d in dates) {
-                out[d] = history[d] ?: runCatching { Ntes.client.liveStatus(trainNo, d) }.getOrNull()
+                out[d] = history[d] ?: safely { Ntes.client.liveStatus(trainNo, d) }.getOrNull()
                 history = LinkedHashMap(out)
             }
             historyLoading = false
@@ -261,7 +280,7 @@ class BoardViewModel : ViewModel() {
                     .distinctBy { it.train.number + "|" + it.train.startDate }
                 savedAt = board.savedAt
                 loadedAt = if (board.savedAt > 0) board.savedAt else System.currentTimeMillis()
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = msg(e)
                 items = emptyList()
             } finally {
@@ -308,7 +327,7 @@ class PnrViewModel : ViewModel() {
             try {
                 val bytes = client.captcha()
                 captcha = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = msg(e)
             } finally {
                 captchaLoading = false
@@ -332,7 +351,7 @@ class PnrViewModel : ViewModel() {
                 val r = client.status(pnr, answer)
                 result = r
                 onResult(r)
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = msg(e)
             } finally {
                 loading = false

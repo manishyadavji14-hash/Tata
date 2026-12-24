@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -68,7 +70,7 @@ fun rememberGpsSpeed(active: Boolean): GpsSpeedState {
             state.fixAt = System.currentTimeMillis()
             if (state.startedAt == 0L) state.startedAt = System.currentTimeMillis()
         }
-        runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener) }
+        safely { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener) }
         onDispose { lm.removeUpdates(listener) }
     }
     return state

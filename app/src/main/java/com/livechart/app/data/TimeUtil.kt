@@ -12,7 +12,7 @@ object TimeUtil {
     private val hm = DateTimeFormatter.ofPattern("H:mm", Locale.ENGLISH)
     private val dMon = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
 
-    fun parseNtesDate(s: String): LocalDate? = runCatching { LocalDate.parse(s.trim(), dMon) }.getOrNull()
+    fun parseNtesDate(s: String): LocalDate? = safely { LocalDate.parse(s.trim(), dMon) }.getOrNull()
 
     /**
      * Parses NTES times like "08:39 19-Oct" or "08:39". Returns null for "Source", "**UA**", etc.
@@ -21,7 +21,7 @@ object TimeUtil {
     fun parseNtesTime(s: String, startDate: LocalDate): LocalDateTime? {
         val t = s.trim()
         val m = Regex("""^(\d{1,2}:\d{2})(?:\s+(\d{1,2})-([A-Za-z]{3}))?""").find(t) ?: return null
-        val time = runCatching { LocalTime.parse(m.groupValues[1], hm) }.getOrNull() ?: return null
+        val time = safely { LocalTime.parse(m.groupValues[1], hm) }.getOrNull() ?: return null
         if (m.groupValues[2].isEmpty()) return LocalDateTime.of(startDate, time)
         val d = parseNtesDate("${m.groupValues[2]}-${m.groupValues[3]}-${startDate.year}") ?: return null
         val date = if (d.isBefore(startDate.minusDays(2))) d.plusYears(1) else d
@@ -32,7 +32,7 @@ object TimeUtil {
     fun hhmm(s: String): String = Regex("""^\d{1,2}:\d{2}""").find(s.trim())?.value ?: s.trim()
 
     fun hhmmTo12h(s: String): String {
-        val t = runCatching { LocalTime.parse(hhmm(s), hm) }.getOrNull() ?: return s
+        val t = safely { LocalTime.parse(hhmm(s), hm) }.getOrNull() ?: return s
         return t.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
     }
 

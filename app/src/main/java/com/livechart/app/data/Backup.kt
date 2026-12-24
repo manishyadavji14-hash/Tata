@@ -43,15 +43,15 @@ object Backup {
     }
 
     /** Short summary of what a backup holds, e.g. "4 PNRs · 6 journeys · 2 watches · 3 alarms". */
-    fun summary(text: String): String? = runCatching {
+    fun summary(text: String): String? = safely {
         val store = JSONObject(text).getJSONObject("prefs").getJSONObject("livechart_store")
-        fun count(k: String) = store.optJSONObject(k)?.optString("v")?.let { runCatching { JSONArray(it).length() }.getOrDefault(0) } ?: 0
+        fun count(k: String) = store.optJSONObject(k)?.optString("v")?.let { safely { JSONArray(it).length() }.getOrDefault(0) } ?: 0
         "${count("trips")} PNRs · ${count("journeys")} journeys · ${count("watches")} watches · ${count("alarms")} alarms · ${count("routes")} routes"
     }.getOrNull()
 
     /** Replaces the user's data with the backup. Returns false when the file is not a Livechart backup. */
     fun restore(ctx: Context, text: String): Boolean {
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return false
+        val root = safely { JSONObject(text) }.getOrNull() ?: return false
         if (root.optString("app") != "livechart") return false
         val files = root.optJSONObject("prefs") ?: return false
         files.keys().forEach { name ->
@@ -75,10 +75,10 @@ object Backup {
     }
 
     suspend fun write(ctx: Context, uri: Uri, text: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
+        safely { ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
     }
 
     suspend fun read(ctx: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+        safely { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
     }
 }

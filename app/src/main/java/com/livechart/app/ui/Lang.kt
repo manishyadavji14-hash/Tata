@@ -796,5 +796,9 @@ By using Livechart you agree that:
         "Train map: search any train, show or hide train types, follow a train, swipe up for live status" to "ट्रेन मैप: कोई भी ट्रेन खोजें, ट्रेन के प्रकार दिखाएँ या छिपाएँ, ट्रेन के साथ चलें, लाइव स्टेटस के लिए ऊपर स्वाइप करें",
         "Approximate position from a station board. Reading the exact position…" to "स्टेशन बोर्ड से अनुमानित जगह। सही जगह पढ़ी जा रही है…",
         "Many more trains on the map: every train due at about 45 big stations is shown" to "मैप पर बहुत ज़्यादा ट्रेनें: लगभग 45 बड़े स्टेशनों पर आने वाली हर ट्रेन दिखती है",
+        // 4.9.2
+        "Station alarm paused by Android" to "Android ने स्टेशन अलार्म रोक दिया",
+        "Android limits background running to 6 hours a day. Open Livechart to keep the station alarm running." to "Android पीछे से चलने को दिन में 6 घंटे तक सीमित करता है। स्टेशन अलार्म चालू रखने के लिए Livechart खोलें।",
+        "Steadier station alarms on Android 14 and 15, less battery and data use, faster IRCTC requests" to "Android 14 और 15 पर ज़्यादा भरोसेमंद स्टेशन अलार्म, कम बैटरी और डेटा खर्च, तेज़ IRCTC अनुरोध",
     )
 }

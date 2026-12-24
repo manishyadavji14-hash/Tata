@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as ACanvas
@@ -279,7 +281,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
             minZoomLevel = 4.0
             maxZoomLevel = 19.0
             isTilesScaledToDpi = true
-            val last = if (hasLocationPermission(ctx)) runCatching {
+            val last = if (hasLocationPermission(ctx)) safely {
                 val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
                 @Suppress("MissingPermission")
                 (lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER))
@@ -506,7 +508,7 @@ private fun MapScreenBody(nav: MainViewModel, chart: AppViewModel, route: Route.
                 }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.MyLocation, t("My location")) }
                 SmallFloatingActionButton(onClick = {
                     val favs = vm.trains.filter { it.trainNo in nav.favourites }.ifEmpty { vm.trains }
-                    if (favs.isNotEmpty()) runCatching { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(favs.map { GeoPoint(it.lat, it.lon) }).increaseByScale(1.4f), true, 60) }
+                    if (favs.isNotEmpty()) safely { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(favs.map { GeoPoint(it.lat, it.lon) }).increaseByScale(1.4f), true, 60) }
                 }, containerColor = MapFab, contentColor = Color.White, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.ZoomOutMap, t("Show all trains")) }
                 if (selected != null) SmallFloatingActionButton(onClick = { follow = !follow }, containerColor = if (follow) Color(0xFF3346B8) else MapFab, contentColor = Color.White,
                     shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Navigation, t("Follow train")) }
@@ -774,7 +776,7 @@ private fun MapSearchPanel(
 ) {
     var q by rememberSaveable { mutableStateOf("") }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { safely { focus.requestFocus() } }
     val query = q.trim()
     val onMap = remember(query, trainsOnMap) {
         if (query.length < 2) emptyList() else trainsOnMap.filter { it.trainNo.startsWith(query) || it.name.contains(query, true) }.take(5)

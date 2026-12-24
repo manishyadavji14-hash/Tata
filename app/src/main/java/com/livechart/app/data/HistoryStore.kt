@@ -27,7 +27,7 @@ class HistoryStore(context: Context) {
     suspend fun load(trainNo: String, startDate: String, boarding: String): List<Snapshot> = withContext(Dispatchers.IO) {
         val f = file(trainNo, startDate, boarding)
         if (!f.exists()) return@withContext emptyList()
-        runCatching {
+        safely {
             val arr = JSONArray(f.readText())
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -62,7 +62,7 @@ class HistoryStore(context: Context) {
                         .put("segments", JSONArray(s.segments.toList()))
                 )
             }
-            runCatching { file(trainNo, startDate, boarding).writeText(arr.toString()) }
+            safely { file(trainNo, startDate, boarding).writeText(arr.toString()) }
         }
         return list
     }

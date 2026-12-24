@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,7 +54,7 @@ internal object OneChangePlan {
     const val MIN_CHANGE_MIN = 30L
     const val MAX_WAIT_MIN = 8 * 60L
 
-    private fun time(s: String): LocalTime? = Regex("""(\d{1,2}):(\d{2})""").find(s)?.let { runCatching { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }.getOrNull() }
+    private fun time(s: String): LocalTime? = Regex("""(\d{1,2}):(\d{2})""").find(s)?.let { safely { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }.getOrNull() }
 
     /** A first-leg train leaving `from` on `date`. */
     fun firstLeg(t: BetweenTrain, from: String, hub: String, date: LocalDate): Leg? {
@@ -125,12 +127,12 @@ class OneChangeViewModel(app: Application) : AndroidViewModel(app) {
                 val gate = Semaphore(3)
                 // 1) Junctions: from the routes of the direct trains, and from the map.
                 step = "Finding junctions on the way…"
-                val direct = runCatching { Ntes.client.trainsBetween(from, to) }.getOrDefault(emptyList())
+                val direct = safely { Ntes.client.trainsBetween(from, to) }.getOrDefault(emptyList())
                 val counts = HashMap<String, Int>()
                 coroutineScope {
                     direct.take(8).map { t ->
                         async {
-                            gate.withPermit { runCatching { irctc.schedule(t.number) }.getOrNull() }?.let { s ->
+                            gate.withPermit { safely { irctc.schedule(t.number) }.getOrNull() }?.let { s ->
                                 val i = s.stations.indexOfFirst { it.code == from }
                                 val j = s.stations.indexOfFirst { it.code == to }
                                 if (i >= 0 && j > i) s.stations.subList(i + 1, j).forEach { st -> synchronized(counts) { counts[st.code] = (counts[st.code] ?: 0) + 1 } }
@@ -145,8 +147,8 @@ class OneChangeViewModel(app: Application) : AndroidViewModel(app) {
                 val all = coroutineScope {
                     hubs.map { h ->
                         async {
-                            val first = gate.withPermit { runCatching { Ntes.client.trainsBetween(from, h) }.getOrDefault(emptyList()) }
-                            val second = gate.withPermit { runCatching { Ntes.client.trainsBetween(h, to) }.getOrDefault(emptyList()) }
+                            val first = gate.withPermit { safely { Ntes.client.trainsBetween(from, h) }.getOrDefault(emptyList()) }
+                            val second = gate.withPermit { safely { Ntes.client.trainsBetween(h, to) }.getOrDefault(emptyList()) }
                             OneChangePlan.connections(from, to, h, date, first, second)
                         }
                     }.awaitAll().flatten()
@@ -161,7 +163,7 @@ class OneChangeViewModel(app: Application) : AndroidViewModel(app) {
                 coroutineScope {
                     best.flatMap { listOf(Triple(it.a.train.number, it.a.from, it.a.dep.toLocalDate()), Triple(it.b.train.number, it.b.from, it.b.dep.toLocalDate())) }.distinct().take(50).map { (no, at, d) ->
                         async {
-                            val s = gate.withPermit { runCatching { irctc.schedule(no) }.getOrNull() }
+                            val s = gate.withPermit { safely { irctc.schedule(no) }.getOrNull() }
                             val r = s?.let { sc -> sc.runsOnDate(sc.stations.indexOfFirst { it.code == at }, d) }
                             synchronized(runs) { runs["$no|$at|$d"] = r }
                         }
@@ -175,7 +177,7 @@ class OneChangeViewModel(app: Application) : AndroidViewModel(app) {
                 if (results.isNullOrEmpty()) error = "No connection with a change of 30 minutes to 8 hours on this date."
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = e.message ?: "Could not reach NTES."
             } finally {
                 loading = false
@@ -189,7 +191,7 @@ private fun hm(d: Duration) = d.toMinutes().let { if (it >= 60) "${it / 60}h ${i
 @Composable
 fun OneChangeScreen(nav: MainViewModel, chart: AppViewModel, route: Route.OneChange) {
     val vm: OneChangeViewModel = viewModel()
-    val date = remember(route.date) { runCatching { LocalDate.parse(route.date) }.getOrDefault(todayIst()) }
+    val date = remember(route.date) { safely { LocalDate.parse(route.date) }.getOrDefault(todayIst()) }
     LaunchedEffect(route) { vm.find(route.from, route.to, date) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         GradientTopBar(t("Journeys with one change"), "${route.from} → ${route.to} · ${dayLabelOf(route.date)}", onBack = { nav.back() })

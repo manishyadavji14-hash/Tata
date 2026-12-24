@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import com.livechart.app.data.AiMemory
 import com.livechart.app.data.ChartWindow
@@ -72,14 +74,14 @@ object AssistantBrain {
             Regex("\\b(tomorrow|tmrw|kal|kl)\\b").containsMatchIn(q) -> return today.plusDays(1)
             Regex("\\b(today|tonight|aaj|abhi|now)\\b").containsMatchIn(q) -> return today
         }
-        Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(q)?.let { m -> return runCatching { LocalDate.parse(m.value) }.getOrNull() }
+        Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(q)?.let { m -> return safely { LocalDate.parse(m.value) }.getOrNull() }
         Regex("\\b(\\d{1,2})[/.-](\\d{1,2})(?:[/.-](\\d{2,4}))?\\b").find(q)?.let { m ->
             val d = m.groupValues[1].toInt(); val mo = m.groupValues[2].toInt()
             val y = m.groupValues[3].takeIf { it.isNotEmpty() }?.toInt()?.let { if (it < 100) 2000 + it else it } ?: today.year
-            return runCatching { LocalDate.of(y, mo, d) }.getOrNull()?.let { if (m.groupValues[3].isEmpty() && it.isBefore(today)) it.plusYears(1) else it }
+            return safely { LocalDate.of(y, mo, d) }.getOrNull()?.let { if (m.groupValues[3].isEmpty() && it.isBefore(today)) it.plusYears(1) else it }
         }
         Regex("\\b(\\d{1,2})\\s*(?:st|nd|rd|th)?\\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b").find(q)?.let { m ->
-            val dt = runCatching { LocalDate.of(today.year, MONTHS.indexOf(m.groupValues[2]) + 1, m.groupValues[1].toInt()) }.getOrNull() ?: return null
+            val dt = safely { LocalDate.of(today.year, MONTHS.indexOf(m.groupValues[2]) + 1, m.groupValues[1].toInt()) }.getOrNull() ?: return null
             return if (dt.isBefore(today)) dt.plusYears(1) else dt
         }
         DayOfWeek.entries.forEach { dw ->
@@ -113,7 +115,7 @@ object AssistantBrain {
 
     /** Trains between two stations on a date, with running days and chart status. */
     suspend fun timetable(ctx: Context, a: StationDb.Info, b: StationDb.Info, date: LocalDate): AiReply {
-        val list = runCatching { Ntes.client.trainsBetween(a.code, b.code) }.getOrElse {
+        val list = safely { Ntes.client.trainsBetween(a.code, b.code) }.getOrElse {
             return AiReply("I understood ${a.name} (${a.code}) → ${b.name} (${b.code}), but NTES did not answer (${it.message}). Try again in a minute.")
         }.sortedBy { TimeUtil.hhmm(it.dep) }
         if (list.isEmpty()) return AiReply("No direct trains found from ${a.name} (${a.code}) to ${b.name} (${b.code}). Try a nearby junction.")
@@ -123,7 +125,7 @@ object AssistantBrain {
             list.take(25).map { tr ->
                 async {
                     gate.withPermit {
-                        val sch = runCatching { irctc.schedule(tr.number) }.getOrNull()
+                        val sch = safely { irctc.schedule(tr.number) }.getOrNull()
                         val bi = sch?.stations?.indexOfFirst { it.code == a.code } ?: -1
                         val runs = if (sch != null && bi >= 0) sch.runsOnDate(bi, date) else null
                         val win = if (sch != null && bi >= 0 && runs != false) ChartWindow.of(sch, bi, date) else null
@@ -176,10 +178,10 @@ object AssistantBrain {
                 return AiReply("Opening the seat finder for $no" + (pr?.let { " from ${it.first.code} to ${it.second.code}" } ?: "") + ".",
                     listOf(AiAction.Seats(no, pr?.first?.code, pr?.second?.code, date ?: lastDate), AiAction.Live(no)))
             }
-            val (_, inst) = runCatching { Ntes.client.instances(no) }.getOrElse { return AiReply("Could not reach NTES for $no.", listOf(AiAction.Live(no))) }
+            val (_, inst) = safely { Ntes.client.instances(no) }.getOrElse { return AiReply("Could not reach NTES for $no.", listOf(AiAction.Live(no))) }
             val sd = inst.firstOrNull { it.status == 1 }?.startDate ?: inst.firstOrNull()?.startDate
                 ?: return AiReply("NTES has no running data for $no.", listOf(AiAction.Live(no)))
-            val s = runCatching { Ntes.client.liveStatus(no, sd) }.getOrNull()
+            val s = safely { Ntes.client.liveStatus(no, sd) }.getOrNull()
                 ?: return AiReply(inst.joinToString("\n") { "${it.startDate}: ${it.position}" }, listOf(AiAction.Live(no)))
             val est = LivePosition.estimate(s)
             val next = est.position?.nextIdx?.let { s.stops[it] }

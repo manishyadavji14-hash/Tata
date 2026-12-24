@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.Delete
@@ -75,8 +77,8 @@ fun SavedChartsEntry(nav: MainViewModel) {
     val ctx = LocalContext.current
     val n by produceState(0, nav.journeys) {
         val store = com.livechart.app.data.LocalStore(ctx)
-        runCatching { ChartCache.pruneFinished(ctx) { destFor(store, it) } }
-        value = runCatching { ChartCache.count(ctx) }.getOrDefault(0)
+        safely { ChartCache.pruneFinished(ctx) { destFor(store, it) } }
+        value = safely { ChartCache.count(ctx) }.getOrDefault(0)
     }
     val online by produceState(true, nav.journeys) { value = Net.online(ctx) }
     if (n == 0) return
@@ -116,11 +118,11 @@ fun SavedChartsScreen(nav: MainViewModel, chart: AppViewModel) {
     var cleaned by remember { mutableIntStateOf(0) }
     // Each chart with its destination and when it will be deleted.
     val list by produceState<List<Triple<SavedChart, String, java.time.LocalDateTime?>>?>(null, reload) {
-        if (reload == 0) cleaned = runCatching { ChartCache.pruneFinished(ctx) { destFor(store, it) } }.getOrDefault(0)
+        if (reload == 0) cleaned = safely { ChartCache.pruneFinished(ctx) { destFor(store, it) } }.getOrDefault(0)
         val irctc = com.livechart.app.data.IrctcClient(ctx)
-        value = runCatching { ChartCache.all(ctx) }.getOrDefault(emptyList()).map { sv ->
+        value = safely { ChartCache.all(ctx) }.getOrDefault(emptyList()).map { sv ->
             val to = destFor(store, sv) ?: sv.comp.to
-            val end = runCatching { ChartCache.journeyEnd(irctc.schedule(sv.trainNo), sv, to) }.getOrNull()
+            val end = safely { ChartCache.journeyEnd(irctc.schedule(sv.trainNo), sv, to) }.getOrNull()
             Triple(sv, to, end)
         }
     }
@@ -146,7 +148,7 @@ fun SavedChartsScreen(nav: MainViewModel, chart: AppViewModel) {
                 }
                 items(l, key = { "${it.first.trainNo}_${it.first.date}_${it.first.board}" }) { (sv, to, end) ->
                     SavedChartRow(sv, to, end, onLong = { menuFor = sv }) {
-                        chart.prefill(sv.trainNo, sv.board, to, runCatching { LocalDate.parse(sv.date) }.getOrNull(), null, autoSearch = true)
+                        chart.prefill(sv.trainNo, sv.board, to, safely { LocalDate.parse(sv.date) }.getOrNull(), null, autoSearch = true)
                         nav.open(Route.Chart)
                     }
                 }
@@ -205,7 +207,7 @@ private fun SavedChartRow(sv: SavedChart, to: String, end: java.time.LocalDateTi
 /** "Today", "Tomorrow" or "Tue, 16 Dec" for a yyyy-MM-dd date. */
 @Composable
 internal fun dayLabelOf(iso: String): String {
-    val d = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return iso
+    val d = safely { LocalDate.parse(iso) }.getOrNull() ?: return iso
     val today = todayIst()
     return when (d) {
         today -> t("Today")

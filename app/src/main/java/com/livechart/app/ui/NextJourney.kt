@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -111,25 +113,25 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
     /** Earliest trip that has not left the boarding station yet (with 3 hours' grace for late trains). */
     private suspend fun pick(journeys: List<RecentJourney>, trips: List<SavedTrip>): NextTrip? {
         val now = TimeUtil.nowIst()
-        fun leaves(date: String, hhmm: String): LocalDateTime? = runCatching {
+        fun leaves(date: String, hhmm: String): LocalDateTime? = safely {
             LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(TimeUtil.hhmm(hhmm)))
         }.getOrNull()
         val list = ArrayList<NextTrip>()
         journeys.forEach { j ->
             val t = trips.firstOrNull { it.trainNo == j.trainNo && parsePnrDate(it.date)?.toString() == j.date }
             val src = if (j.srcDepartureMs > 0) java.time.Instant.ofEpochMilli(j.srcDepartureMs).atZone(TimeUtil.IST).toLocalDate() else null
-            list += NextTrip(j.trainNo, j.trainName, j.from, j.to, j.date, leaves(j.date, j.departure) ?: runCatching { LocalDate.parse(j.date).atTime(23, 59) }.getOrNull(),
+            list += NextTrip(j.trainNo, j.trainName, j.from, j.to, j.date, leaves(j.date, j.departure) ?: safely { LocalDate.parse(j.date).atTime(23, 59) }.getOrNull(),
                 t?.pnr, t?.cls, t?.lastStatus, src)
         }
         trips.forEach { tr ->
             val d = parsePnrDate(tr.date)?.toString() ?: return@forEach
             if (list.any { it.trainNo == tr.trainNo && it.date == d }) return@forEach
             // A PNR alone has no departure time: take it from the train's route (saved on the phone).
-            val s = runCatching { irctc.schedule(tr.trainNo) }.getOrNull()
+            val s = safely { irctc.schedule(tr.trainNo) }.getOrNull()
             val st = s?.stations?.firstOrNull { it.code == tr.from }
             val dep = st?.let { it.departure.ifBlank { it.arrival } }
-            val src = st?.let { runCatching { LocalDate.parse(d).minusDays((it.day - 1).toLong().coerceAtLeast(0)) }.getOrNull() }
-            list += NextTrip(tr.trainNo, tr.trainName, tr.from, tr.to, d, dep?.let { leaves(d, it) } ?: runCatching { LocalDate.parse(d).atTime(23, 59) }.getOrNull(),
+            val src = st?.let { safely { LocalDate.parse(d).minusDays((it.day - 1).toLong().coerceAtLeast(0)) }.getOrNull() }
+            list += NextTrip(tr.trainNo, tr.trainName, tr.from, tr.to, d, dep?.let { leaves(d, it) } ?: safely { LocalDate.parse(d).atTime(23, 59) }.getOrNull(),
                 tr.pnr, tr.cls, tr.lastStatus, src)
         }
         return list.filter { it.leaves != null && it.leaves.isAfter(now.minusHours(3)) && it.leaves.isBefore(now.plusDays(5)) }.minByOrNull { it.leaves!! }
@@ -149,7 +151,7 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                 var x = if (info?.trip?.let { it.trainNo == trip.trainNo && it.date == trip.date && it.from == trip.from } == true) info!!.copy(trip = trip) else NextInfo(trip)
                 info = x
                 val date = LocalDate.parse(trip.date)
-                val s: Schedule? = runCatching { irctc.schedule(trip.trainNo) }.getOrNull()
+                val s: Schedule? = safely { irctc.schedule(trip.trainNo) }.getOrNull()
                 val b = s?.stations?.indexOfFirst { it.code == trip.from } ?: -1
                 val d = s?.stations?.indexOfFirst { it.code == trip.to } ?: -1
                 if (s != null && b >= 0) x = x.copy(
@@ -168,7 +170,7 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                 // Live: the run that leaves the first station on this journey's start date.
                 if (s != null && b >= 0) {
                     val srcDate = date.minusDays((s.stations[b].day - 1).toLong().coerceAtLeast(0))
-                    val st = runCatching { Ntes.client.liveStatus(trip.trainNo, NtesClient.date(srcDate), keep = true) }.getOrNull()
+                    val st = safely { Ntes.client.liveStatus(trip.trainNo, NtesClient.date(srcDate), keep = true) }.getOrNull()
                     if (st != null) {
                         val stop = st.stops.firstOrNull { it.code == trip.from }
                         val coach = trip.pnrStatus?.let { coachOf(it) }
@@ -182,12 +184,12 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 info = x
                 // How late it usually is at the boarding station (7 small requests, once a day).
-                runCatching { com.livechart.app.data.DelayStats.get(getApplication(), Ntes.client, trip.trainNo, trip.from) }.getOrNull()?.let {
+                safely { com.livechart.app.data.DelayStats.get(getApplication(), Ntes.client, trip.trainNo, trip.from) }.getOrNull()?.let {
                     x = x.copy(usual = it); info = x
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 // Keep whatever was shown.
             } finally {
                 loading = false
@@ -278,7 +280,7 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                         nav.open(Route.Live(trip.trainNo, null, trip.from, trip.to, trip.date))
                     }
                     CardButton(t("Seats"), Icons.Default.AirlineSeatReclineNormal, Brand.green, Modifier.weight(1f)) {
-                        chart.prefill(trip.trainNo, trip.from, trip.to, runCatching { LocalDate.parse(trip.date) }.getOrNull(), trip.cls?.takeIf { it.isNotBlank() }, autoSearch = true)
+                        chart.prefill(trip.trainNo, trip.from, trip.to, safely { LocalDate.parse(trip.date) }.getOrNull(), trip.cls?.takeIf { it.isNotBlank() }, autoSearch = true)
                         nav.open(Route.Chart)
                     }
                     CardButton(t("Coach"), Icons.Default.ViewWeek, Brand.lavender, Modifier.weight(1f)) { coachDialog = true }

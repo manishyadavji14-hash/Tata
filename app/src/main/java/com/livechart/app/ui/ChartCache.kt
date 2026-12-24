@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import com.livechart.app.data.BerthSegment
 import com.livechart.app.data.Coach
@@ -85,7 +87,7 @@ object ChartCache {
         synchronized(mem) { mem[k] }?.let { return it }
         val s = withContext(Dispatchers.IO) {
             val f = File(dir(ctx), "$k.json")
-            if (!f.exists()) null else runCatching { decode(JSONObject(f.readText())) }.getOrNull()
+            if (!f.exists()) null else safely { decode(JSONObject(f.readText())) }.getOrNull()
         } ?: return null
         synchronized(mem) { mem[k] = s }
         return s
@@ -95,7 +97,7 @@ object ChartCache {
         val k = key(s.trainNo, s.date, s.board)
         synchronized(mem) { mem[k] = s }
         withContext(Dispatchers.IO) {
-            runCatching {
+            safely {
                 val d = dir(ctx)
                 val tmp = File(d, "$k.tmp")
                 tmp.writeText(encode(s).toString())
@@ -110,7 +112,7 @@ object ChartCache {
         val files = dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.toList().orEmpty()
         files.mapNotNull { f ->
             val k = f.name.removeSuffix(".json")
-            synchronized(mem) { mem[k] } ?: runCatching { decode(JSONObject(f.readText())) }.getOrNull()
+            synchronized(mem) { mem[k] } ?: safely { decode(JSONObject(f.readText())) }.getOrNull()
         }.sortedWith(compareByDescending<SavedChart> { it.date }.thenByDescending { it.scannedAt })
     }
 
@@ -137,7 +139,7 @@ object ChartCache {
         val b = s.stations.indexOfFirst { it.code == sv.board }.takeIf { it >= 0 } ?: return null
         val d = to?.let { c -> s.stations.indexOfFirst { it.code == c } }?.takeIf { it > b } ?: s.stations.lastIndex
         val board = s.stations[b]; val dest = s.stations[d]
-        val date = runCatching { LocalDate.parse(sv.date) }.getOrNull() ?: return null
+        val date = safely { LocalDate.parse(sv.date) }.getOrNull() ?: return null
         val t = Regex("""(\d{1,2}):(\d{2})""").find(dest.arrival.ifBlank { dest.departure }) ?: return null
         val day = date.plusDays((dest.day - board.day).toLong().coerceAtLeast(0))
         return day.atTime(t.groupValues[1].toInt().coerceIn(0, 23), t.groupValues[2].toInt().coerceIn(0, 59)).plusHours(LATE_MARGIN_H)
@@ -153,7 +155,7 @@ object ChartCache {
         var n = 0
         for (sv in all(ctx)) {
             // The route is saved on the phone for 3 days; no network is needed for charts read recently.
-            val s = runCatching { irctc.schedule(sv.trainNo) }.getOrNull() ?: continue
+            val s = safely { irctc.schedule(sv.trainNo) }.getOrNull() ?: continue
             val end = journeyEnd(s, sv, destOf(sv)) ?: continue
             if (now.isAfter(end)) { remove(ctx, sv.trainNo, sv.date, sv.board); n++ }
         }

@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -71,7 +73,7 @@ class AlarmRingActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(closer) }
+        safely { unregisterReceiver(closer) }
         super.onDestroy()
     }
 }

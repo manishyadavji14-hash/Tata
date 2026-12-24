@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import com.livechart.app.data.Composition
 import com.livechart.app.data.IrctcClient
@@ -84,7 +86,7 @@ object ChartReader {
         }
         val hits = withContext(Dispatchers.Default) { hitsOf(sv.read, s, b, d) }
         // Keep a snapshot like the seat screen does, so "What changed" can compare charts read in the background.
-        if (readNow) runCatching {
+        if (readNow) safely {
             val (vac, _) = ChartEngine.vacancies(sv.read, s)
             com.livechart.app.data.HistoryStore(ctx).add(
                 trainNo, sv.comp.trainStartDate, from,

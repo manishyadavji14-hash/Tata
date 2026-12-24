@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -248,7 +250,7 @@ fun SpeedometerScreen(nav: MainViewModel) {
                 last = loc
                 if (startedAt == 0L) startedAt = System.currentTimeMillis()
             }
-            runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener) }
+            safely { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener) }
             onDispose { lm.removeUpdates(listener) }
         }
     }

@@ -94,22 +94,22 @@ object StationLayouts {
     suspend fun get(ctx: Context, code: String, force: Boolean = false): StationLayout? {
         val f = file(ctx, code)
         if (!force && f.exists() && (System.currentTimeMillis() - f.lastModified() < KEEP_MS || !Net.online(ctx))) {
-            runCatching { return parse(code, JSONObject(withContext(Dispatchers.IO) { f.readText() }), f.lastModified()) }
+            safely { return parse(code, JSONObject(withContext(Dispatchers.IO) { f.readText() }), f.lastModified()) }
         }
         val c = StationDb.latLon(code) ?: return null
         val body = withContext(Dispatchers.IO) {
             var out: String? = null
             for (url in ENDPOINTS) {
-                out = runCatching {
+                out = safely {
                     http.newCall(Request.Builder().url(url).header("User-Agent", "Livechart Android").post(FormBody.Builder().add("data", query(c.first, c.second)).build()).build())
                         .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
                 }.getOrNull()
                 if (out != null && out.trimStart().startsWith("{")) break
             }
             out
-        } ?: return if (f.exists()) runCatching { parse(code, JSONObject(f.readText()), f.lastModified()) }.getOrNull()
+        } ?: return if (f.exists()) safely { parse(code, JSONObject(f.readText()), f.lastModified()) }.getOrNull()
         else throw IrctcException("Could not reach the map server. Check your internet connection.")
-        withContext(Dispatchers.IO) { runCatching { f.writeText(body) } }
+        withContext(Dispatchers.IO) { safely { f.writeText(body) } }
         return parse(code, JSONObject(body), System.currentTimeMillis())
     }
 

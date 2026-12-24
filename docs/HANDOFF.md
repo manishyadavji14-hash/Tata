@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.9.1** (versionCode 26), 18 Dec 2026 (more trains on the map; see "4.9.1" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.9.2** (versionCode 27), 18 Dec 2026 (stability fixes from a code review; see "4.9.2" below). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -229,6 +229,13 @@ User feedback: map panels covered the map and could not be folded. Now in `MapSc
 
 Why the map had ~130 trains: there is no "all running trains" feed without a server (RailRadar runs its own backend). The map found trains by reading at most 9 station boards in view and then one live status per train (max 45-70 per scan). Now: up to 45 boards at country zoom (8×8 grid of junctions), 20 at state zoom, 14 close up; every train on those boards is placed straight from the board (`MapViewModel.placeFromBoard`: at the station, or along a straight line from the source / towards the destination at ~55 km/h, max 120 km; `MapTrain.approx`, drawn lighter). Live status is still read for up to 45-70 trains per scan, and for any approx train when tapped (`vm.track`); exact positions replace approx ones. Sightings older than 20 min are dropped. Requests per scan: about 45 boards + 45 statuses, versus 9 + 45 before.
 
+## 4.9.2: stability fixes (from an outside code review)
+
+- `AlarmService`: `onTimeout(startId)` / `onTimeout(startId, type)` stop the service (Android 15's 6 h/day dataSync cap) and post "Station alarm paused by Android". `startForeground` is called once (`inForeground`); later updates use `notify`. If it fails, the service stops at once (no 10 s crash). The location type is used only when the app is on screen and a GPS alarm exists; otherwise dataSync, and on Android 14+ background GPS is skipped (the NTES time check still runs).
+- `LiveViewModel` polls only while its screen is started (`setVisible`, lifecycle observer in `LiveStatusScreen`) or while notification tracking is on.
+- Cancellation: `data/Safe.kt` adds `safely { }` (runCatching that rethrows cancellation but keeps timeouts as failures) and `rethrowIfCancelled()`. All `runCatching {` calls were replaced by `safely {` and every `catch (e: Exception)` / `Throwable` starts with `e.rethrowIfCancelled()`. **Use `safely`, not `runCatching`, in new code.**
+- `WebBridge`: host must be `irctc.co.in` or end in `.irctc.co.in`; `close()` destroys the WebView, and it closes itself after 2 min idle. `IrctcClient`: `bridgeUntil` instead of a permanent `useBridge` (30 min after a 403, 2 min after a network error); `close()`. `BackgroundWorker` uses one client per run and closes it.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -245,3 +252,4 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 | 4.8.0 | 23 | `fbcb15ec…` | 30,127,088 | `fd41b05` |
 | 4.8.1 | 24 | `4e73e636…` | 30,127,088 | `d494a22` |
 | 4.9.0 | 25 | `d77aa3a6d23296346dc82788a34acf56a768b8ff827a87ef2b47bd2473423f2f` | 30159856 | see `git log` |
+| **4.9.2** | 27 | `2771e3c07e6aaa411f5d956d20e339b9f10ef6630329d7d53a9c7c7dc6f48429` | 30159856 | see `git log` |

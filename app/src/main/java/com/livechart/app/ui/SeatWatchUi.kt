@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -129,7 +131,7 @@ fun WatchesSection(nav: MainViewModel, chart: AppViewModel) {
                     if (w.found >= 0) Text(
                         t("See the seats"), color = Brand.blue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(6.dp)).clickable {
-                            chart.prefill(w.trainNo, w.from, w.to, runCatching { java.time.LocalDate.parse(w.date) }.getOrNull(), null, autoSearch = true)
+                            chart.prefill(w.trainNo, w.from, w.to, safely { java.time.LocalDate.parse(w.date) }.getOrNull(), null, autoSearch = true)
                             nav.open(Route.Chart)
                         },
                     )

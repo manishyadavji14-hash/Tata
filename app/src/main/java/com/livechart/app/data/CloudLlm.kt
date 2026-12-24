@@ -33,7 +33,7 @@ object CloudLlm {
         val ready get() = key.isNotBlank() && baseUrl.startsWith("https://") && model.isNotBlank()
     }
 
-    private fun prefs(ctx: Context) = runCatching {
+    private fun prefs(ctx: Context) = safely {
         EncryptedSharedPreferences.create(
             ctx, "cloud_ai",
             MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
@@ -82,7 +82,7 @@ object CloudLlm {
                 }
             } catch (e: IllegalStateException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 last = e
             }
         }

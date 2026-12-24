@@ -192,11 +192,11 @@ class NtesClient {
     private fun saved(query: String): JSONObject? {
         val f = savedFile(query)?.takeIf { it.exists() } ?: return null
         if (System.currentTimeMillis() - f.lastModified() > KEEP_MS) return null
-        return runCatching { JSONObject(f.readText()).put(SAVED_AT, f.lastModified()) }.getOrNull()
+        return safely { JSONObject(f.readText()).put(SAVED_AT, f.lastModified()) }.getOrNull()
     }
 
     private fun save(query: String, o: JSONObject) {
-        runCatching {
+        safely {
             val d = dir() ?: return
             val f = savedFile(query) ?: return
             val tmp = java.io.File(d, f.name + ".tmp")
@@ -271,7 +271,7 @@ class NtesClient {
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 lastErr = e
             }
         }
@@ -294,7 +294,7 @@ class NtesClient {
     suspend fun findStations(query: String): List<NtesStation> {
         val s = query.trim().uppercase()
         for (type in listOf("1", "N", "C")) {
-            val list = runCatching {
+            val list = safely {
                 call(q("FindStationListJson", "stnStr" to s, "searchType" to type)).arr("stations").objects()
                     .map { NtesStation(it.s("C"), it.s("N")) }.filter { it.code.isNotEmpty() }
             }.getOrDefault(emptyList())

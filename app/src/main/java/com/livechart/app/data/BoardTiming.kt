@@ -41,7 +41,7 @@ object BoardTiming {
         val t = raw.trim()
         if (t.isEmpty() || isSrc(t) || isDst(t) || t.contains("UA")) return scheduled?.plusMinutes((delay ?: 0).toLong())?.takeIf { delay != null }
         if (Regex("""\d{1,2}:\d{2}\s+\d{1,2}-[A-Za-z]{3}""").containsMatchIn(t)) return TimeUtil.parseNtesTime(t, ref)
-        val tod = runCatching { LocalTime.parse(TimeUtil.hhmm(t), hm) }.getOrNull() ?: return null
+        val tod = safely { LocalTime.parse(TimeUtil.hhmm(t), hm) }.getOrNull() ?: return null
         val target = scheduled?.plusMinutes((delay ?: 0).toLong()) ?: TimeUtil.nowIst()
         return listOf(-1L, 0L, 1L).map { LocalDateTime.of(target.toLocalDate().plusDays(it), tod) }
             .minByOrNull { kotlin.math.abs(Duration.between(target, it).toMinutes()) }

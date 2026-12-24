@@ -28,6 +28,7 @@ class WebBridge(private val context: Context) {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private suspend fun ensureLoaded() {
         withContext(Dispatchers.Main) {
+            main.removeCallbacks(idleClose)
             if (webView == null) {
                 ready = CompletableDeferred()
                 val wv = WebView(context)
@@ -41,8 +42,8 @@ class WebBridge(private val context: Context) {
 
                     // Stay on irctc.co.in; never navigate anywhere else.
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        val host = request?.url?.host ?: return true
-                        return !host.endsWith("irctc.co.in")
+                        val host = request?.url?.host?.lowercase() ?: return true
+                        return !(host == "irctc.co.in" || host.endsWith(".irctc.co.in"))
                     }
                 }
                 wv.loadUrl("${IrctcClient.BASE}/online-charts/")
@@ -50,6 +51,20 @@ class WebBridge(private val context: Context) {
             }
         }
         withTimeout(45_000) { ready.await() }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val idleClose = Runnable { close() }
+
+    /** Destroys the hidden WebView (it holds tens of MB). It is made again on the next request. */
+    fun close() {
+        main.post {
+            main.removeCallbacks(idleClose)
+            webView?.let { wv -> safely { wv.stopLoading(); wv.removeJavascriptInterface("LivechartBridge"); wv.destroy() } }
+            webView = null
+            pending.values.forEach { it.complete(HttpResult(-1, "closed")) }
+            pending.clear()
+        }
     }
 
     @JavascriptInterface
@@ -76,6 +91,9 @@ class WebBridge(private val context: Context) {
             withTimeout(30_000) { deferred.await() }
         } finally {
             pending.remove(id)
+            // Not used for 2 minutes: free the WebView.
+            main.removeCallbacks(idleClose)
+            main.postDelayed(idleClose, 120_000)
         }
     }
 }

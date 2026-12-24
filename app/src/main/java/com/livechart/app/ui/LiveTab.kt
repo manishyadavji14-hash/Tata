@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -104,7 +106,7 @@ class RecentLiveViewModel : ViewModel() {
             fetchedAt[no] = System.currentTimeMillis()
             loading = loading + no
             viewModelScope.launch {
-                val r = gate.withPermit { runCatching { summary(no) }.getOrNull() }
+                val r = gate.withPermit { safely { summary(no) }.getOrNull() }
                 if (r != null) info = info + (no to r) else fetchedAt.remove(no)
                 loading = loading - no
             }
@@ -171,7 +173,7 @@ private fun rememberVoice(prompt: String, onText: (String) -> Unit): () -> Unit 
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (hi) "hi-IN" else "en-IN")
             .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
-        runCatching { launcher.launch(i) }.onFailure { android.widget.Toast.makeText(ctx, missing, android.widget.Toast.LENGTH_SHORT).show() }
+        safely { launcher.launch(i) }.onFailure { android.widget.Toast.makeText(ctx, missing, android.widget.Toast.LENGTH_SHORT).show() }
     }
 }
 

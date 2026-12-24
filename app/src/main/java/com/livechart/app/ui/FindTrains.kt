@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.Application
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -224,7 +226,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
         val gen = generation
         raw.forEach { (code, r) ->
             viewModelScope.launch {
-                runCatching { irctc.trainsBetween(code, queryTo, day) }.onSuccess { list ->
+                safely { irctc.trainsBetween(code, queryTo, day) }.onSuccess { list ->
                     if (gen != generation) return@onSuccess
                     r.irc = (r.irc.orEmpty().associateBy { it.number } + list.associateBy { it.number }).values.toList()
                     publish(gen)
@@ -263,8 +265,8 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
         ircDate = day
         val main = Raw(fromName, null)
         raw = LinkedHashMap<String, Raw>().also { it[from] = main }
-        val ntesJob = async { runCatching { Ntes.client.trainsBetween(from, to) }.onSuccess { main.ntes = it; publish(gen) } }
-        val ircJob = async { runCatching { irctc.trainsBetween(from, to, day) }.onSuccess { main.irc = it; publish(gen) } }
+        val ntesJob = async { safely { Ntes.client.trainsBetween(from, to) }.onSuccess { main.ntes = it; publish(gen) } }
+        val ircJob = async { safely { irctc.trainsBetween(from, to, day) }.onSuccess { main.irc = it; publish(gen) } }
         launch {
             val n = ntesJob.await()
             val i = ircJob.await()
@@ -278,7 +280,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
         // Stations nearby in the same city (Govindpuri for Kanpur). NTES says which of them add trains;
         // IRCTC is asked only for those.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { StationDb.init(getApplication()) }
-        val answers = TrainSearchLogic.nearby(from).map { (info, km) -> Triple(info, km, async { runCatching { Ntes.client.trainsBetween(info.code, to) }.getOrNull() }) }
+        val answers = TrainSearchLogic.nearby(from).map { (info, km) -> Triple(info, km, async { safely { Ntes.client.trainsBetween(info.code, to) }.getOrNull() }) }
         ntesJob.await()
         var added = 0
         for ((info, km, answer) in answers) {
@@ -290,7 +292,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
             raw[info.code] = r
             added++
             publish(gen)
-            launch { runCatching { irctc.trainsBetween(info.code, to, day) }.onSuccess { r.irc = it; publish(gen) } }
+            launch { safely { irctc.trainsBetween(info.code, to, day) }.onSuccess { r.irc = it; publish(gen) } }
         }
     }
 
@@ -327,7 +329,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
             g.trains.forEach { tr ->
                 if (tr.number in schedules || !scheduleAsked.add(tr.number)) return@forEach
                 viewModelScope.launch {
-                    val sc = scheduleGate.withPermit { if (scheduleFailures >= 3) null else runCatching { irctc.schedule(tr.number) }.getOrNull() }
+                    val sc = scheduleGate.withPermit { if (scheduleFailures >= 3) null else safely { irctc.schedule(tr.number) }.getOrNull() }
                     if (sc != null) {
                         scheduleFailures = 0
                         schedules = schedules + (tr.number to sc)
@@ -349,7 +351,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
             if (!liveAsked.add(g.from)) return@forEach
             val gen = generation
             viewModelScope.launch {
-                val board = runCatching { Ntes.client.trainsAtStation(g.from, 8, null).second }.getOrNull()
+                val board = safely { Ntes.client.trainsAtStation(g.from, 8, null).second }.getOrNull()
                 if (gen != generation) return@launch
                 if (board == null) { liveAsked.remove(g.from); return@launch }
                 val now = TimeUtil.nowIst()
@@ -431,7 +433,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
         fares = fares + (k to null)
         viewModelScope.launch {
             val f = fareGate.withPermit {
-                if (fareFailures >= 3) null else runCatching { irctc.fare(t.number, d, t.from, t.to, c) }.getOrNull()
+                if (fareFailures >= 3) null else safely { irctc.fare(t.number, d, t.from, t.to, c) }.getOrNull()
             }
             if (f == null) fareFailures++ else fareFailures = 0
             fares = fares + (k to (f ?: FareInfo("", "", "")))
@@ -446,7 +448,7 @@ class FindTrainsViewModel(app: Application) : AndroidViewModel(app) {
 fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
     val vm: FindTrainsViewModel = viewModel(key = "find-${route.from}-${route.to}")
     LaunchedEffect(route) {
-        vm.open(route.from, route.fromName, route.to, route.toName, route.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
+        vm.open(route.from, route.fromName, route.to, route.toName, route.date?.let { safely { LocalDate.parse(it) }.getOrNull() })
         // These two stations become the user's journey, so Home and the seat screens start with them.
         nav.setJourney(route.from to (StationDb.name(route.from) ?: route.fromName).toTitleCase(), route.to to (StationDb.name(route.to) ?: route.toName).toTitleCase())
     }

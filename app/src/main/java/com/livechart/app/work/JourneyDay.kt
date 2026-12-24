@@ -1,5 +1,7 @@
 package com.livechart.app.work
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Context
 import com.livechart.app.data.Composition
 import com.livechart.app.data.LivePosition
@@ -36,7 +38,7 @@ object JourneyDay {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("journey_day", Context.MODE_PRIVATE)
 
     /** Scheduled departure from the boarding station. */
-    fun leaves(j: RecentJourney): LocalDateTime? = runCatching {
+    fun leaves(j: RecentJourney): LocalDateTime? = safely {
         LocalDateTime.of(LocalDate.parse(j.date), LocalTime.parse(TimeUtil.hhmm(j.departure)))
     }.getOrNull()
 
@@ -68,7 +70,7 @@ object JourneyDay {
         val srcDate = if (j.srcDepartureMs > 0) Instant.ofEpochMilli(j.srcDepartureMs).atZone(TimeUtil.IST).toLocalDate() else LocalDate.parse(j.date)
         val tf = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
         val baseTitle = "${j.trainNo} · ${j.from} → ${j.to}"
-        val s = runCatching { ntes.liveStatus(j.trainNo, NtesClient.date(srcDate)) }.getOrNull()
+        val s = safely { ntes.liveStatus(j.trainNo, NtesClient.date(srcDate)) }.getOrNull()
             ?: return Info(j, baseTitle, t("Leaves {0} at {1}. Live status will show here.").withArgs(j.from, dep?.format(tf) ?: j.departure))
         val idx = s.stops.indexOfFirst { it.code == j.from }
         val stop = s.stops.getOrNull(idx) ?: return Info(j, baseTitle, liveSummary(s)?.headline.orEmpty())

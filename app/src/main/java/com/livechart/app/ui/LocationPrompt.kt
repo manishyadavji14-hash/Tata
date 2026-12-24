@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -51,7 +53,7 @@ fun rememberLocationEnabler(): LocationEnabler {
             .addOnSuccessListener { pending[0]?.invoke(true); pending[0] = null }
             .addOnFailureListener { e ->
                 if (e is ResolvableApiException && ctx.findActivity() != null) {
-                    runCatching { settingsLauncher.launch(IntentSenderRequest.Builder(e.resolution).build()) }
+                    safely { settingsLauncher.launch(IntentSenderRequest.Builder(e.resolution).build()) }
                         .onFailure { pending[0]?.invoke(false); pending[0] = null }
                 } else {
                     pending[0]?.invoke(false); pending[0] = null

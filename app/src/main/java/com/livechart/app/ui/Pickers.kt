@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -106,7 +108,7 @@ private fun SearchDialogFrame(
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { safely { focus.requestFocus() } }
 }
 
 @Composable
@@ -127,7 +129,7 @@ fun TrainSearchDialog(
         delay(400)
         loading = true
         // NTES adds source/destination names; failures are fine because the local list already shows results.
-        remote = runCatching { Ntes.client.findTrains(q) }.getOrDefault(emptyList())
+        remote = safely { Ntes.client.findTrains(q) }.getOrDefault(emptyList())
         loading = false
     }
     val q = query.trim()
@@ -214,7 +216,7 @@ fun StationSearchDialog(recent: List<NtesStation>, onPick: (NtesStation) -> Unit
         delay(600)
         loading = true
         try {
-            remote = runCatching { Ntes.client.findStations(q) }.getOrDefault(emptyList())
+            remote = safely { Ntes.client.findStations(q) }.getOrDefault(emptyList())
         } finally {
             loading = false
         }

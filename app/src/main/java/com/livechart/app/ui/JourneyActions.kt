@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -71,7 +73,7 @@ private fun ActionPill(label: String, color: Color, on: Boolean, onClick: () -> 
 private fun TatkalDialog(j: JourneyRef, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var ac by remember { mutableStateOf(j.cls?.let { Tatkal.isAc(it) } ?: true) }
-    val sd = j.srcDate ?: runCatching { LocalDate.parse(j.date) }.getOrNull()
+    val sd = j.srcDate ?: safely { LocalDate.parse(j.date) }.getOrNull()
     val opens = sd?.let { Tatkal.opensAt(it, ac) }
     val remind = sd?.let { Tatkal.remindAt(it, ac) }
     val now = TimeUtil.nowIst()

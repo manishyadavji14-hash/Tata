@@ -55,7 +55,7 @@ object AiMemory {
         p(ctx).edit().putString("chat", a.toString()).apply()
     }
 
-    fun loadChat(ctx: Context): List<Triple<Boolean, String, String>> = runCatching {
+    fun loadChat(ctx: Context): List<Triple<Boolean, String, String>> = safely {
         val a = org.json.JSONArray(p(ctx).getString("chat", "[]"))
         (0 until a.length()).map { i -> a.getJSONObject(i).let { Triple(it.getBoolean("u"), it.getString("t"), it.optString("s")) } }
     }.getOrDefault(emptyList())

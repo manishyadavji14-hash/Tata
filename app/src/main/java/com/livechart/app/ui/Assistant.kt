@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -127,7 +129,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                 else LocalLlm.ask(ctx, system, text + hint) { part -> if (direct == null) msgs[at] = ChatMsg(false, part.ifEmpty { "…" }, tr("On-device AI")) }
                 if (direct != null) msgs.add(at + 1, ChatMsg(false, ans, if (active == "cloud") cloud.provider else tr("On-device AI")))
                 else msgs[at] = ChatMsg(false, ans.ifBlank { tr("No answer. Try asking differently.") }, if (active == "cloud") cloud.provider else tr("On-device AI"))
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 msgs[at] = ChatMsg(false, (e.message ?: "AI failed.") + "\n\n" + tr("Quick answers still work."), tr("Error"))
             } finally {
                 busy = false
@@ -144,7 +146,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (hi) "hi-IN" else "en-IN")
             .putExtra(RecognizerIntent.EXTRA_PROMPT, tr("Say a route or a train number"))
-        runCatching { speech.launch(i) }.onFailure { android.widget.Toast.makeText(ctx, tr("Voice input is not available on this phone."), android.widget.Toast.LENGTH_SHORT).show() }
+        safely { speech.launch(i) }.onFailure { android.widget.Toast.makeText(ctx, tr("Voice input is not available on this phone."), android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     Scaffold(topBar = {

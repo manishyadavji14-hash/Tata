@@ -49,7 +49,7 @@ object ChartWindow {
         else srcDep.minusHours(10)
     }
 
-    private fun time(s: String): LocalTime? = runCatching { LocalTime.parse(TimeUtil.hhmm(s), DateTimeFormatter.ofPattern("H:mm")) }.getOrNull()
+    private fun time(s: String): LocalTime? = safely { LocalTime.parse(TimeUtil.hhmm(s), DateTimeFormatter.ofPattern("H:mm")) }.getOrNull()
 
     /**
      * `date` = journey date at the boarding station (what the user picks).

@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.app.DownloadManager
 import android.content.Intent
 import android.net.Uri
@@ -63,7 +65,7 @@ internal fun AiSettingsSheet(
             OutlinedTextField(c.baseUrl, { c = c.copy(baseUrl = it) }, Modifier.fillMaxWidth(), label = { Text(t("API address (OpenAI-compatible)")) }, singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CloudLlm.PROVIDERS.firstOrNull { it.name == c.provider }?.keyUrl?.takeIf { it.isNotEmpty() }?.let { url ->
-                    OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) { Text(t("Get a key")) }
+                    OutlinedButton(onClick = { safely { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) { Text(t("Get a key")) }
                 }
                 Button(onClick = { onCloud(c); onEngine("cloud") }, enabled = c.ready) { Text(t("Save and use")) }
                 if (c.key.isNotEmpty()) TextButton(onClick = { c = c.copy(key = ""); CloudLlm.clearKey(ctx) }) { Text(t("Remove key"), color = BookedTint) }

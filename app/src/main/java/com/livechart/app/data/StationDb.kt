@@ -17,7 +17,7 @@ object StationDb {
         if (map.isNotEmpty()) return
         synchronized(this) {
             if (map.isNotEmpty()) return
-            map = runCatching { ctx.assets.open("stations.txt").bufferedReader().useLines { parse(it) } }.getOrDefault(emptyMap())
+            map = safely { ctx.assets.open("stations.txt").bufferedReader().useLines { parse(it) } }.getOrDefault(emptyMap())
             index = null
         }
     }

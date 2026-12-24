@@ -79,7 +79,7 @@ object LocalLlm {
     }
 
     fun close() {
-        runCatching { engine?.close() }
+        safely { engine?.close() }
         engine = null
     }
 
@@ -121,11 +121,11 @@ object LocalLlm {
     suspend fun ask(ctx: Context, system: String, user: String, onPart: (String) -> Unit): String {
         val eng = try {
             engine(ctx)
-        } catch (e: Throwable) {
+        } catch (e: Throwable) { e.rethrowIfCancelled();
             throw IllegalStateException("This phone could not start the AI model (${e.javaClass.simpleName}). It needs a 64-bit phone with about 2 GB free memory.")
         }
         var u = user
-        while (runCatching { eng.sizeInTokens(prompt(system, u)) }.getOrDefault(0) > 950 && u.length > 400) u = u.take((u.length * 0.8).toInt())
+        while (safely { eng.sizeInTokens(prompt(system, u)) }.getOrDefault(0) > 950 && u.length > 400) u = u.take((u.length * 0.8).toInt())
         val session = com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession.createFromOptions(
             eng,
             com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession.LlmInferenceSessionOptions.builder()
@@ -141,14 +141,14 @@ object LocalLlm {
                     val stop = looping(sb.toString()) || text.length > 900
                     if (!done) onPart(text)
                     if ((done || stop) && cont.isActive) {
-                        if (stop && !done) runCatching { session.cancelGenerateResponseAsync() }
+                        if (stop && !done) safely { session.cancelGenerateResponseAsync() }
                         cont.resumeWith(Result.success(text.lines().dropLastWhile { it.isBlank() }.joinToString("\n")))
                     }
                 }
-                cont.invokeOnCancellation { runCatching { session.cancelGenerateResponseAsync() } }
+                cont.invokeOnCancellation { safely { session.cancelGenerateResponseAsync() } }
             }
         } finally {
-            runCatching { session.close() }
+            safely { session.close() }
         }
     }
 }

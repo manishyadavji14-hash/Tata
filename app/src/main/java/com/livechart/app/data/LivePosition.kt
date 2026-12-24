@@ -84,7 +84,7 @@ object LivePosition {
 
     fun reportTime(s: LiveStatus): java.time.LocalDateTime? {
         val t = s.reportTime.trim()
-        runCatching { return java.time.LocalDateTime.parse(t, reportFmt) }
+        safely { return java.time.LocalDateTime.parse(t, reportFmt) }
         val start = TimeUtil.parseNtesDate(s.startDate) ?: return null
         return TimeUtil.parseNtesTime(t, start)
     }

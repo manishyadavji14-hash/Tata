@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -80,7 +82,7 @@ internal fun previousChart(history: List<Snapshot>, chartType: Int, remote: Stri
 private fun ChartChangeCard(r: ChartResult, onBerth: (String, String, Int) -> Unit) {
     val ctx = LocalContext.current
     val history by produceState(r.history, r.composition.trainStartDate, r.fetchedAt) {
-        value = runCatching { HistoryStore(ctx).load(r.composition.trainNo, r.composition.trainStartDate, r.code(r.boardIdx)) }.getOrDefault(r.history).ifEmpty { r.history }
+        value = safely { HistoryStore(ctx).load(r.composition.trainNo, r.composition.trainStartDate, r.code(r.boardIdx)) }.getOrDefault(r.history).ifEmpty { r.history }
     }
     val pair = remember(history, r.chartType) { previousChart(history, r.chartType, r.composition.remote) } ?: return
     val (cur, prev) = pair

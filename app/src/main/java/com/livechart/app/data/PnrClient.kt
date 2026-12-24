@@ -74,7 +74,7 @@ class PnrClient {
             }
         } catch (e: IrctcException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             throw IrctcException("Could not reach indianrail.gov.in. Check your internet connection.")
         }
     }
@@ -88,10 +88,10 @@ class PnrClient {
             .build().toString()
         val text = try {
             http.newCall(get(url, true)).execute().use { it.body?.string().orEmpty() }
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             throw IrctcException("Could not reach indianrail.gov.in. Check your internet connection.")
         }
-        val o = runCatching { JSONObject(text) }.getOrElse { throw IrctcException("Unexpected reply from PNR enquiry. Try again.") }
+        val o = safely { JSONObject(text) }.getOrElse { throw IrctcException("Unexpected reply from PNR enquiry. Try again.") }
         val err = o.s("errorMessage")
         if (err.isNotEmpty()) throw IrctcException(err)
         val pax = o.arr("passengerList").objects().map { p ->

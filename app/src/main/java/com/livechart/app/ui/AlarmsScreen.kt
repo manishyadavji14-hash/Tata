@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
@@ -78,7 +80,7 @@ class AlarmFormViewModel : ViewModel() {
                 startDate = date ?: list.firstOrNull { it.status == 1 }?.startDate ?: list.firstOrNull { it.status == 0 }?.startDate
                     ?: list.firstOrNull()?.startDate ?: NtesClient.date(LocalDate.now())
                 loadStops()
-            } catch (e: Exception) {
+            } catch (e: Exception) { e.rethrowIfCancelled();
                 error = e.message
             } finally {
                 loading = false
@@ -97,7 +99,7 @@ class AlarmFormViewModel : ViewModel() {
             stops = s.stops
             passedIdx = LivePosition.estimate(s).position?.takeIf { !it.notStarted }?.anchorIdx ?: -1
             error = null
-        } catch (e: Exception) {
+        } catch (e: Exception) { e.rethrowIfCancelled();
             stops = emptyList()
             error = e.message
         }
@@ -393,11 +395,11 @@ private fun AlarmHealth() {
             else ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
         }
         HealthRow(t("Show alarm over lock screen"), fullOk) {
-            if (Build.VERSION.SDK_INT >= 34) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName))) }
+            if (Build.VERSION.SDK_INT >= 34) safely { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName))) }
         }
         HealthRow(t("Not stopped by battery saver"), batteryOk) {
-            runCatching { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
-                .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+            safely { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
+                .onFailure { safely { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

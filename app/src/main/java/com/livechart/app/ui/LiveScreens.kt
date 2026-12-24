@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -81,6 +83,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -126,7 +129,7 @@ fun shareText(ctx: Context, text: String) {
 
 fun openDirections(ctx: Context, stationName: String) {
     val uri = Uri.parse("geo:0,0?q=" + Uri.encode("$stationName railway station"))
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+    safely { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
 }
 
 // ------------------------------------------------------------------ Live status screen
@@ -136,6 +139,20 @@ fun openDirections(ctx: Context, stationName: String) {
 fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live) {
     val vm: LiveViewModel = viewModel(key = "live-${route.trainNo}")
     LaunchedEffect(route) { vm.open(route.trainNo, route.startDate) }
+    // Poll NTES only while this screen is on screen and the app is open.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(vm, lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> vm.setVisible(true)
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> vm.setVisible(false)
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        vm.setVisible(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs); vm.setVisible(false) }
+    }
     val ctx = LocalContext.current
     val s = vm.status
     // Every train opened here goes to "Recently viewed trains", whichever screen opened it.
@@ -222,7 +239,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillChip(t("Vacant seats"), Icons.Default.AirlineSeatReclineNormal) {
                         // Opened from a journey search: search that journey straight away.
-                        val day = route.date?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                        val day = route.date?.let { safely { java.time.LocalDate.parse(it) }.getOrNull() }
                         chart.prefill(route.trainNo, route.from, route.to, day, null, autoSearch = route.from != null && route.to != null)
                         nav.open(Route.Chart)
                     }
@@ -724,7 +741,7 @@ private fun TimePair(scheduled: String, expected: String, delay: String, trainDe
     // NTES sends "**UA**" when it has no expected time; estimate it as scheduled + delay.
     val shown = when {
         exp.contains(":") -> TimeUtil.hhmmTo12h(exp)
-        d != null && d > 0 -> runCatching {
+        d != null && d > 0 -> safely {
             "~" + TimeUtil.hhmmTo12h(java.time.LocalTime.parse(sch, java.time.format.DateTimeFormatter.ofPattern("H:mm")).plusMinutes(d.toLong()).toString())
         }.getOrNull()
         else -> null

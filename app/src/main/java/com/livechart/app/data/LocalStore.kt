@@ -145,7 +145,7 @@ class LocalStore(context: Context) {
     })
 
     private fun list(key: String): List<JSONObject> =
-        runCatching { JSONArray(p.getString(key, "[]")).objects() }.getOrDefault(emptyList())
+        safely { JSONArray(p.getString(key, "[]")).objects() }.getOrDefault(emptyList())
 
     private fun save(key: String, items: List<JSONObject>) =
         p.edit().putString(key, JSONArray(items).toString()).apply()

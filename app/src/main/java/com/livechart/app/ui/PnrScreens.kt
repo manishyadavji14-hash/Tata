@@ -1,5 +1,7 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.rethrowIfCancelled
+import com.livechart.app.data.safely
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,13 +75,13 @@ fun parsePnrDate(s: String): LocalDate? {
     val clean = s.trim()
     val patterns = listOf("MMM d, yyyy h:mm:ss a", "MMM d, yyyy", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "yyyy-MM-dd", "dd-MMM-yyyy")
     for (p in patterns) {
-        runCatching {
+        safely {
             val f = DateTimeFormatter.ofPattern(p, Locale.ENGLISH)
             return if (p.contains("h:")) java.time.LocalDateTime.parse(clean, f).toLocalDate() else LocalDate.parse(clean, f)
         }
     }
     Regex("""([A-Za-z]{3}) (\d{1,2}), (\d{4})""").find(clean)?.let { m ->
-        return runCatching { LocalDate.parse("${m.groupValues[1]} ${m.groupValues[2]}, ${m.groupValues[3]}", DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)) }.getOrNull()
+        return safely { LocalDate.parse("${m.groupValues[1]} ${m.groupValues[2]}, ${m.groupValues[3]}", DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)) }.getOrNull()
     }
     return null
 }
@@ -239,7 +241,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
             nav.routes.forEach { rt ->
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                    chart.prefill(rt.trainNo, rt.from, rt.to, runCatching { LocalDate.parse(rt.date) }.getOrNull(), null, autoSearch = true)
+                    chart.prefill(rt.trainNo, rt.from, rt.to, safely { LocalDate.parse(rt.date) }.getOrNull(), null, autoSearch = true)
                     nav.goTab(Tab.Seats)
                 }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -256,7 +258,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
         if (nav.journeys.isEmpty()) Text(t("Journeys you search for vacant seats appear here."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         nav.journeys.forEach { j ->
             SectionCard(onClick = {
-                chart.prefill(j.trainNo, j.from, j.to, runCatching { LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
+                chart.prefill(j.trainNo, j.from, j.to, safely { LocalDate.parse(j.date) }.getOrNull(), null, autoSearch = true)
                 nav.goTab(Tab.Seats)
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +287,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
                     IconButton(onClick = { nav.removeJourney(j) }) { Icon(Icons.Outlined.Delete, t("Remove"), tint = Brand.red) }
                 }
                 // Upcoming journeys: wake-me alarm, Tatkal reminder and share in one row.
-                val day = runCatching { LocalDate.parse(j.date) }.getOrNull()
+                val day = safely { LocalDate.parse(j.date) }.getOrNull()
                 if (day != null && !day.isBefore(todayIst())) {
                     val src = if (j.srcDepartureMs > 0) java.time.Instant.ofEpochMilli(j.srcDepartureMs).atZone(com.livechart.app.data.TimeUtil.IST).toLocalDate() else null
                     val ticket = nav.trips.firstOrNull { it.trainNo == j.trainNo && parsePnrDate(it.date) == day }
@@ -309,7 +311,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
 
 /** "2026-12-15" -> "Tue, 15 Dec". */
 private fun prettyDate(iso: String): String =
-    runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) }.getOrDefault(iso)
+    safely { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) }.getOrDefault(iso)
 
 @Composable
 private fun CardTitle(emoji: String, title: String, sub: String?) {
@@ -331,14 +333,14 @@ private fun StillWaitingCard(r: PnrStatus, onSeats: () -> Unit) {
     val ctx = LocalContext.current
     val cls = r.cls.trim().uppercase()
     val counts by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, r.pnr, r.chartStatus) {
-        value = runCatching {
-            val date = parsePnrDate(r.journeyDate) ?: return@runCatching null
-            val saved = ChartCache.get(ctx, r.trainNo, date, r.boarding) ?: return@runCatching null
-            if (saved.classes != null && cls !in saved.classes) return@runCatching null
+        value = safely {
+            val date = parsePnrDate(r.journeyDate) ?: return@safely null
+            val saved = ChartCache.get(ctx, r.trainNo, date, r.boarding) ?: return@safely null
+            if (saved.classes != null && cls !in saved.classes) return@safely null
             val s = com.livechart.app.data.IrctcClient(ctx).schedule(r.trainNo)
             val b = s.stations.indexOfFirst { it.code == r.boarding }
             val d = s.stations.indexOfFirst { it.code == r.upto }
-            if (b < 0 || d <= b) return@runCatching null
+            if (b < 0 || d <= b) return@safely null
             val hits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { hitsOf(saved.read, s, b, d) }.filter { it.cls == cls }
             hits.size to hits.count { it.whole }
         }.getOrNull()
