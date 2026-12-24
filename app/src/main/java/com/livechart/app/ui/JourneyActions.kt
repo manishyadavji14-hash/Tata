@@ -34,7 +34,7 @@ data class JourneyRef(
 
 /** "⏰ Wake me", "⚡ Tatkal", "📤 Share" for a journey. `share` builds the text (live details when known). */
 @Composable
-fun JourneyActions(nav: MainViewModel, j: JourneyRef, platform: String? = null, share: () -> String) {
+fun JourneyActions(nav: MainViewModel, j: JourneyRef, platform: String? = null, card: (() -> ShareCard)? = null, coach: CoachSpot? = null, towards: String? = null, share: () -> String) {
     val ctx = LocalContext.current
     var tatkal by remember { mutableStateOf(false) }
     val alarmOn = nav.alarms.any { it.active && it.trainNo == j.trainNo && it.station == j.to }
@@ -50,9 +50,14 @@ fun JourneyActions(nav: MainViewModel, j: JourneyRef, platform: String? = null, 
         }
         if (!j.hasTicket) ActionPill(if (tatkalOn) "⚡ " + t("Tatkal reminder on") else "⚡ " + t("Tatkal reminder"), Brand.amber, tatkalOn) { tatkal = true }
         ActionPill("🧭 " + t("Station layout") + (platform?.let { " · PF $it" } ?: ""), Brand.teal, false) {
-            nav.open(Route.StationLayout(j.from, com.livechart.app.data.StationDb.name(j.from) ?: j.from, platform))
+            // With a known coach, the map marks where it stops on the platform.
+            nav.open(coach?.takeIf { it.station == j.from }?.layoutRoute(towards)?.let { if (it.platform == null) it.copy(platform = platform) else it }
+                ?: Route.StationLayout(j.from, com.livechart.app.data.StationDb.name(j.from) ?: j.from, platform, towards = towards))
         }
-        ActionPill("📤 " + t("Share journey"), Brand.blue, false) { shareText(ctx, share()) }
+        ActionPill("💾 " + t("Save offline"), Brand.green, false) {
+            nav.open(Route.OfflineTrip(j.trainNo, j.trainName, j.from, j.to, j.date, j.srcDate?.toString(), j.cls))
+        }
+        ActionPill("📤 " + t("Share journey"), Brand.blue, false) { val c = card?.invoke(); if (c != null) ShareCards.share(ctx, c, share()) else shareText(ctx, share()) }
     }
     if (tatkal) TatkalDialog(j) { tatkal = false }
 }

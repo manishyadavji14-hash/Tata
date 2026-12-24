@@ -187,7 +187,14 @@ fun TteDialog(vm: AppViewModel, r: ChartResult, onDismiss: () -> Unit) {
                 }
                 Text(t("Data: IRCTC reservation chart, read by Livechart. The TTE decides who gets a berth."), color = Color(0xFF5B6478), fontSize = 12.sp, textAlign = TextAlign.Start)
                 OutlinedButton(onClick = {
-                    shareText(ctx, "${c.trainNo} $from→$to $dateText\n$en\n" + list.joinToString("\n") { (v, w) -> "${v.coach} ${v.berthNo} ${berthName(v.berthCode)} (${v.cls})" + if (w) "" else " part way" })
+                    val text = "${c.trainNo} $from→$to $dateText\n$en\n" + list.joinToString("\n") { (v, w) -> "${v.coach} ${v.berthNo} ${berthName(v.berthCode)} (${v.cls})" + if (w) "" else " part way" }
+                    ShareCards.share(ctx, ShareCard(
+                        title = "${c.trainNo} · ${c.trainName.ifBlank { r.schedule.trainName }}", subtitle = "$from → $to · $dateText",
+                        badge = "Chart ${r.chartType} · $chartAt" to 0xFF1E9E66.toInt(),
+                        headline = if (list.isEmpty()) "No vacant berth on this stretch" else "${list.size} vacant berths on my journey",
+                        tiles = list.map { (v, w) -> CardTile("${v.coach} ${v.berthNo}", "${v.cls} · ${berthName(v.berthCode)}" + if (w) "" else " · part", if (w) 0xFF1E9E66.toInt() else 0xFFE0A100.toInt()) },
+                        note = "$en\n$hiLine",
+                    ), text)
                 }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text(t("Share")) }
             }
         }

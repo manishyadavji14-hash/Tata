@@ -95,6 +95,8 @@ data class NextInfo(
     val savedAt: Long = 0L,
     /** How late the train usually is at the boarding station (last 7 runs). */
     val usual: com.livechart.app.data.DelayStat? = null,
+    /** The station after the boarding station on this run (which way the train faces). */
+    val towards: String? = null,
 )
 
 /** Coach of a confirmed PNR status such as "CNF/B2/17/LB" or "B2/17". */
@@ -179,7 +181,8 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                             val comp = com.livechart.app.data.Composition(trip.trainNo, trip.trainName, "", "", "", "", null, null, null, emptyList())
                             coachSpot(comp, coach, trip.cls.orEmpty(), trip.from, stop)
                         } else null
-                        x = x.copy(live = liveSummary(st), stop = stop, coach = spot, savedAt = st.savedAt)
+                        val towards = st.stops.getOrNull(st.stops.indexOfFirst { it.code == trip.from } + 1)?.code
+                        x = x.copy(live = liveSummary(st), stop = stop, coach = spot, savedAt = st.savedAt, towards = towards)
                     }
                 }
                 info = x
@@ -287,7 +290,7 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                 }
                 val hi = LocalHindi.current
                 JourneyActions(nav, JourneyRef(trip.trainNo, trip.trainName, trip.from, trip.to, trip.date, trip.srcDate, trip.cls, hasTicket = trip.pnr != null),
-                    platform = x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }) {
+                    platform = x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }, card = { journeyCard(x) }, coach = x.coach, towards = x.towards) {
                     shareJourneyText(x, hi)
                 }
             }
@@ -338,3 +341,27 @@ internal fun shareJourneyText(x: NextInfo, hi: Boolean): String {
     }
     return lines.joinToString("\n")
 }
+
+
+/** Share card for the next journey: when it leaves, where the train is, platform, coach, seats and PNR. */
+internal fun journeyCard(x: NextInfo): ShareCard {
+    val trip = x.trip
+    val tf = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.ENGLISH)
+    val d = x.live?.delayMin
+    return ShareCard(
+        title = "${trip.trainNo} · ${StationDb_title(trip.trainName)}",
+        subtitle = "${trip.from} → ${trip.to}" + (trip.leaves?.let { " · leaves " + it.format(tf) } ?: ""),
+        badge = x.live?.let { (if (!it.running) "Not started" else if (d == null || d <= 5) "On time" else "$d min late") to delayArgb(d) },
+        headline = x.live?.headline ?: "My journey",
+        rows = listOfNotNull(
+            x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { CardRow("Platform", "$it at ${trip.from}") },
+            x.coach?.let { c -> CardRow("Coach", c.coach + (c.pos?.let { " · ${ordinal(it)} from the engine" } ?: "")) },
+            trip.cls?.takeIf { it.isNotBlank() }?.let { CardRow("Class", it) },
+            trip.pnr?.let { CardRow("PNR", it + (trip.pnrStatus?.takeIf { s -> s.isNotBlank() }?.let { s -> " · $s" } ?: "")) },
+            x.chartNo?.let { CardRow("Chart ${it}", "${x.whole + x.part} berths free (${x.whole} whole way)", 0xFF1E9E66.toInt()) },
+            x.usual?.let { u -> CardRow("Usually", if (u.avgMin <= 5) "on time at ${trip.from}" else "${u.avgMin} min late at ${trip.from}") },
+        ),
+    )
+}
+
+private fun StationDb_title(s: String) = com.livechart.app.data.StationDb.titleCase(s)

@@ -112,6 +112,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         nav.reload()
+        // Journey widgets pick up a new search or PNR when the app is opened.
+        if (com.livechart.app.work.JourneyWidgets.any(this)) com.livechart.app.work.LiveWidget.refreshAll(this)
     }
 
     override fun onStart() {

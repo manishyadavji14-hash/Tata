@@ -58,6 +58,7 @@ private enum class SeatFilter { All, Whole, Part, Booked, Unknown }
 fun ResultScreen(
     vm: AppViewModel, r: ChartResult, onAsk: () -> Unit = {}, onLive: () -> Unit = {}, onBack: (() -> Unit)? = null,
     watches: List<com.livechart.app.data.SeatWatch> = emptyList(),
+    onLayout: (Route.StationLayout) -> Unit = {},
 ) {
     val goBack = onBack ?: { vm.leaveResult() }
     BackHandler { goBack() }
@@ -174,6 +175,7 @@ fun ResultScreen(
             onLayout = { layoutFor = rake.indexOfFirst { it.label == ref.coach && it.cls == ref.cls }.coerceAtLeast(0); detail = null },
             onDismiss = { detail = null },
             guide = coachSpot(r.composition, ref.coach, ref.cls, r.code(b), vm.liveStops[r.code(b)]),
+            onStationMap = { spot -> detail = null; onLayout(spot.layoutRoute(r.stations.getOrNull(b + 1)?.code)) },
         )
     }
     layoutFor?.let { i ->

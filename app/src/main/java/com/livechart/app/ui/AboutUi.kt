@@ -42,6 +42,9 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Save a trip offline: seats, coach position, timetable, platforms, station maps and PNR in one card",
+    "Station map marks where your coach stops and the nearest stairs, bridge or gate",
+    "New widgets: next journey and chart countdown; shares are now image cards",
     "Delay badges on train lists, and a risk warning for tight changes",
     "Station alarm: silent wake-up and a when it leaves the previous halt trigger",
     "True black theme, and screen reader labels on coaches and berths",

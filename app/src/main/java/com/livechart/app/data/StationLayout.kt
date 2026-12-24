@@ -199,6 +199,37 @@ object StationLayouts {
     fun distanceToPlatform(p: LatLon, pf: LayoutPlatform): Double =
         if (pf.points.size == 1) metres(p, pf.points[0]) else pf.points.zipWithNext().minOf { (a, b) -> toSegment(p, a, b) }
 
+    /**
+     * Where a coach stops along a platform. The engine is at the end facing `towards` (the next station), and
+     * `frac` is the coach's place along the train (0 = by the engine). Approximate: trains do not always stop centred.
+     */
+    fun coachPoint(pf: LayoutPlatform, frac: Float, towards: LatLon): LatLon? {
+        // The longest straight line through the platform: its two far ends.
+        val pts = pf.points.distinct()
+        if (pts.size < 2) return null
+        var a = pts[0]; var b = pts[1]; var best = 0.0
+        for (i in pts.indices) for (j in i + 1 until pts.size) { val d = metres(pts[i], pts[j]); if (d > best) { best = d; a = pts[i]; b = pts[j] } }
+        if (best < 40) return null
+        val (front, rear) = if (metres(a, towards) <= metres(b, towards)) a to b else b to a
+        // Trains rarely fill the platform end to end: assume the train covers 90% of it.
+        val f = 0.05 + 0.9 * frac
+        return (front.first + (rear.first - front.first) * f) to (front.second + (rear.second - front.second) * f)
+    }
+
+    /** Stairs, bridges, subways, lifts and gates near a point, nearest first: (kind, name, metres, point). */
+    fun accessNear(l: StationLayout, p: LatLon, max: Double = 250.0): List<Triple<PathKind?, String, Pair<Int, LatLon>>> {
+        val out = ArrayList<Triple<PathKind?, String, Pair<Int, LatLon>>>()
+        l.paths.filter { it.kind in setOf(PathKind.Footbridge, PathKind.Subway, PathKind.Steps, PathKind.Lift, PathKind.Escalator) }.forEach { path ->
+            val q = path.points.minByOrNull { metres(it, p) } ?: return@forEach
+            val d = metres(q, p)
+            if (d <= max) out += Triple(path.kind, path.name, d.toInt() to q)
+        }
+        l.pois.filter { it.kind == "lift" }.forEach { x -> val d = metres(x.point, p); if (d <= max) out += Triple(PathKind.Lift, x.name, d.toInt() to x.point) }
+        l.gates.forEach { g -> val d = metres(g.point, p); if (d <= max) out += Triple(null, g.name.ifEmpty { if (g.kind == "exit") "Exit" else "Entrance" }, d.toInt() to g.point) }
+        // One of each kind, the nearest.
+        return out.sortedBy { it.third.first }.distinctBy { it.first }.take(4)
+    }
+
     /** The platform serving number `no` ("5" finds "PF 4/5"). */
     fun platformFor(l: StationLayout, no: String): LayoutPlatform? {
         val n = no.trim().uppercase().removePrefix("PF").trim()

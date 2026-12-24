@@ -234,6 +234,7 @@ fun TripsTab(nav: MainViewModel, chart: AppViewModel) {
             Spacer(Modifier.height(12.dp))
             DashedAction(t("Add PNR to track status"), Icons.Default.Add, { nav.goTab(Tab.Pnr) })
         }
+        OfflineTripsSection(nav)
         WatchesSection(nav, chart)
         // My routes
         SectionCard {

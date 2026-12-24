@@ -123,8 +123,18 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
     var panelOpen by rememberSaveable { mutableStateOf(true) }
 
     val l = layout
-    val choices = remember(l, me) {
+    // The user's coach on its platform (from a seat, a PNR or the next-journey card).
+    val coachAt = remember(l, route.platform, route.coachFrac, route.towards) {
+        val x = l ?: return@remember null
+        val pf = route.platform?.let { StationLayouts.platformFor(x, it) } ?: return@remember null
+        val frac = route.coachFrac ?: return@remember null
+        val tw = route.towards?.let { StationDb.latLon(it) } ?: return@remember null
+        StationLayouts.coachPoint(pf, frac, tw)
+    }
+    val access = remember(l, coachAt) { if (l != null && coachAt != null) StationLayouts.accessNear(l, coachAt) else emptyList() }
+    val choices = remember(l, me, coachAt) {
         if (l == null) emptyList() else buildList {
+            coachAt?.let { add(Choice(Place.At(it, "Coach"), "Your coach" + (route.coach?.let { c -> " ($c)" } ?: ""), "🚃")) }
             me?.let { add(Choice(Place.At(it, "Me"), "My location", "📍")) }
             l.gates.sortedByDescending { it.main }.forEach { g ->
                 val n = g.name.ifEmpty { if (g.main) "Main entrance" else when (g.kind) { "exit" -> "Exit"; "entry" -> "Entrance"; else -> "Entrance / exit" } }
@@ -138,6 +148,11 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
         val x = l ?: return@LaunchedEffect
         val pf = route.platform?.let { StationLayouts.platformFor(x, it) }
         if (pf != null && to == null) { to = Choice(Place.OnPlatform(pf), pf.label, "🚉"); focusPf = pf }
+        // With a coach: from your coach to the nearest exit (for arriving), else from the entrance or you to the platform.
+        if (coachAt != null && from == null) {
+            from = choices.firstOrNull { it.emoji == "🚃" }
+            to = choices.firstOrNull { it.emoji == "🚶" || it.emoji == "🚪" } ?: to
+        }
         if (from == null) from = choices.firstOrNull { it.title == "My location" } ?: choices.firstOrNull { it.place is Place.At }
     }
     LaunchedEffect(from, to) {
@@ -160,7 +175,7 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
         }
     }
     DisposableEffect(Unit) { mapView.onResume(); onDispose { mapView.onPause(); mapView.onDetach() } }
-    LaunchedEffect(l, way, focusPf, satellite, me) {
+    LaunchedEffect(l, way, focusPf, satellite, me, coachAt) {
         val mv = mapView
         mv.setTileSource(if (satellite) SATELLITE_TILES else TileSourceFactory.MAPNIK)
         mv.overlays.clear()
@@ -214,9 +229,19 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
             })
         }
         me?.let { m -> mv.overlays.add(Marker(mv).apply { position = GeoPoint(m.first, m.second); icon = label(ctx, "● " + "Me", 0xFF2962FF.toInt()); infoWindow = null }) }
+        coachAt?.let { c ->
+            mv.overlays.add(Marker(mv).apply {
+                position = GeoPoint(c.first, c.second); icon = label(ctx, "🚃 " + (route.coach ?: "Coach"), 0xFFEA6A25.toInt(), big = true)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM); infoWindow = null
+            })
+        }
         mv.invalidate()
     }
-    LaunchedEffect(focusPf) { focusPf?.let { mapView.controller.animateTo(GeoPoint(it.centre.first, it.centre.second), 18.0, 500L) } }
+    LaunchedEffect(focusPf, coachAt) {
+        val c = coachAt
+        if (c != null) mapView.controller.animateTo(GeoPoint(c.first, c.second), 18.5, 500L)
+        else focusPf?.let { mapView.controller.animateTo(GeoPoint(it.centre.first, it.centre.second), 18.0, 500L) }
+    }
     LaunchedEffect(way) { way?.takeIf { it.points.size > 1 }?.let { w ->
         safely { mapView.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPoints(w.points.map { GeoPoint(it.first, it.second) }).increaseByScale(1.5f), true, 80) }
     } }
@@ -272,6 +297,28 @@ fun StationLayoutScreen(nav: MainViewModel, route: Route.StationLayout) {
                     error != null && l == null -> Text(t(error!!), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     l != null && l.empty -> Text(t("This station is not mapped in detail on OpenStreetMap yet, so platforms and gates cannot be shown. Follow the station signs or ask at the enquiry counter."), style = MaterialTheme.typography.bodySmall)
                     l != null && panelOpen -> {
+                        // Where the coach stops, and the nearest way up, down or out.
+                        if (route.coach != null) {
+                            val frac = route.coachFrac
+                            val zone = when { frac == null -> null; frac < 0.34f -> t("front (engine end)"); frac < 0.67f -> t("middle"); else -> t("rear") }
+                            Surface(color = soft(Brand.peach, 0.12f), shape = RoundedCornerShape(12.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        if (coachAt != null) "🚃 " + t("{0} stops near the {1} of {2}").withArgs(route.coach, zone.orEmpty(), route.platform?.let { "PF $it" } ?: t("the platform"))
+                                        else "🚃 " + t("{0}: position on the platform not known (platform or coach order missing)").withArgs(route.coach),
+                                        fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    val hi = LocalHindi.current
+                                    if (access.isNotEmpty()) Text(t("Nearest") + ": " + access.joinToString(" · ") { (k, n, d) ->
+                                        fun tt(x: String) = Lang.t(hi, x)
+                                        val what = when (k) { PathKind.Footbridge -> tt("foot overbridge"); PathKind.Subway -> tt("subway"); PathKind.Steps -> tt("stairs"); PathKind.Lift -> tt("lift"); PathKind.Escalator -> tt("escalator"); else -> n.ifEmpty { tt("Exit") } }
+                                        "$what ${d.first} m"
+                                    }, style = MaterialTheme.typography.labelMedium)
+                                    if (coachAt != null) Text(t("Approximate: trains do not always stop in the same place. Check the coach display on the platform."),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PlaceButton(t("From"), from, Modifier.weight(1f)) { picking = "from" }
                             IconButton(onClick = { val a = from; from = to; to = a }) { Icon(Icons.Default.SwapHoriz, t("Swap")) }

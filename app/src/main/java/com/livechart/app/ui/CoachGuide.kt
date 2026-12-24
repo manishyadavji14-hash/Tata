@@ -76,10 +76,21 @@ fun coachSpot(comp: Composition, coach: String, cls: String, station: String, st
     return CoachSpot(coach, null, "guess", platform, station, guess.map { RakeCoach(it.name, it.cls) })
 }
 
-private fun ordinal(n: Int): String {
+internal fun ordinal(n: Int): String {
     val suffix = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
     return "$n$suffix"
 }
+
+/** Where the coach is along the train: 0 = next to the engine, 1 = the last coach. Null when the position is not known. */
+fun CoachSpot.fraction(): Float? {
+    val p = pos ?: return null
+    val n = rake.count { !isEngine(it.label) }.takeIf { it > 1 } ?: return null
+    return ((p - 0.5f) / n).coerceIn(0f, 1f)
+}
+
+/** The station map for this coach's platform, with the coach marked. `towards` = the next station on the route. */
+fun CoachSpot.layoutRoute(towards: String?): Route.StationLayout =
+    Route.StationLayout(station, com.livechart.app.data.StationDb.name(station) ?: station, platform, coach, fraction(), towards)
 
 /** "B2 · 7th from the engine · Platform 3 at CNB". */
 @Composable
@@ -107,12 +118,15 @@ fun CoachGuideLine(s: CoachSpot, modifier: Modifier = Modifier) {
 
 /** The line, a small strip of the train with the coach lit up, and the reminder to check at the station. */
 @Composable
-fun CoachGuideCard(s: CoachSpot) {
+fun CoachGuideCard(s: CoachSpot, onMap: (() -> Unit)? = null) {
     Surface(color = soft(Brand.blue, 0.07f), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(t("Where to stand"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             CoachGuideLine(s)
             MiniRake(s.rake, s.coach)
+            if (onMap != null) androidx.compose.material3.OutlinedButton(onClick = onMap, modifier = Modifier.fillMaxWidth()) {
+                Text("🧭 " + t("Where on the platform") + (s.platform?.let { " · PF $it" } ?: ""), fontWeight = FontWeight.SemiBold)
+            }
             Text(
                 when (s.source) {
                     "ntes" -> t("Coach order reported for {0}. It can change; check the coach display at the station.").withArgs(s.station)

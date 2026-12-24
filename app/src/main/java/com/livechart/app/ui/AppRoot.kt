@@ -55,7 +55,7 @@ enum class TopStyle { Gradient, Dark, Surface, Background }
 fun topStyle(nav: MainViewModel, chart: AppViewModel): TopStyle = when (nav.stack.lastOrNull()) {
     is Route.Map -> TopStyle.Dark
     is Route.Chart -> if (chart.loading && (chart.result == null || !chart.showPartial)) TopStyle.Background else TopStyle.Gradient
-    is Route.Between, is Route.Board, is Route.SeatsAll, is Route.SavedCharts, is Route.About, is Route.OneChange, is Route.StationLayout -> TopStyle.Gradient
+    is Route.Between, is Route.Board, is Route.SeatsAll, is Route.SavedCharts, is Route.About, is Route.OneChange, is Route.StationLayout, is Route.OfflineTrip -> TopStyle.Gradient
     null -> when (nav.tab) {
         Tab.Home -> TopStyle.Gradient
         // Journey options has a gradient header; the search form and the loading screen do not.
@@ -101,6 +101,7 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
                 is Route.Chart -> ChartRoute(nav, chart)
                 is Route.SavedCharts -> SavedChartsScreen(nav, chart)
                 is Route.About -> AboutScreen(nav)
+                is Route.OfflineTrip -> OfflineTripScreen(nav, chart, top)
                 is Route.StationLayout -> StationLayoutScreen(nav, top)
                 is Route.OneChange -> OneChangeScreen(nav, chart, top)
                 null -> Tabs(nav, chart)
@@ -160,7 +161,7 @@ private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
                     else if (r == null) SearchScreen(chart, onSavedCharts = { nav.open(Route.SavedCharts) }) { nav.open(Route.SeatsAll(chart.boarding, null, chart.destination, null)) }
                     else ResultScreen(chart, r, onAsk = { nav.open(Route.Assistant) }, onLive = {
                         nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString()))
-                    }, watches = nav.watches)
+                    }, watches = nav.watches, onLayout = { nav.open(it) })
                 }
                 Tab.Pnr -> PnrTab(nav, chart)
                 Tab.Trips -> TripsTab(nav, chart)
@@ -236,6 +237,7 @@ private fun ChartRoute(nav: MainViewModel, chart: AppViewModel) {
             onLive = { nav.open(Route.Live(chart.trainNo, null, r.code(r.boardIdx), r.code(r.destIdx), chart.date.toString())) },
             onBack = { if (chart.loading && r.scanning) chart.showPartial = false else nav.back() },
             watches = nav.watches,
+            onLayout = { nav.open(it) },
         )
         else -> Column(Modifier.fillMaxSize()) {
             GradientTopBar(t("Vacant seats"), chart.trainNo.ifEmpty { null }, onBack = { nav.back() })

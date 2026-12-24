@@ -144,6 +144,8 @@ class WidgetWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
             mgr.updateAppWidget(id, LiveWidget.render(ctx, id, s, if (s == null) "Could not reach NTES. Tap ↻ to retry." else null))
         }
+        // The next-journey and chart widgets.
+        JourneyWidgets.refresh(ctx, ntes)
         return Result.success()
     }
 }

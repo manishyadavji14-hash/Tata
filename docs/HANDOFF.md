@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.10.0** (versionCode 28), 18 Dec 2026 (see "4.10" below). Next planned: offline trip bundle, coach guide on the station map, more widgets, image share cards; then speedometer. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.11.0** (versionCode 29), 18 Dec 2026 (see "4.11" below). Next planned: speedometer polish (waiting for the user to say what they want). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -244,6 +244,13 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 - Theme `"black"`: `LivechartDark` with pure black backgrounds (`MainActivity`).
 - TalkBack: `contentDescription` on rake cars and the engine (`SeatUi`), berths and rake in `CoachLayoutDialog`, `BerthAvatar`, `MiniRake`, delay badges.
 
+## 4.11: offline trip bundle, coach on the station map, journey widgets, image share cards
+
+- **Offline trip** (`ui/TripBundles.kt`, `ui/OfflineTripScreen.kt`, `Route.OfflineTrip`): "💾 Save offline" in the journey quick actions (next-journey card, Trips seat searches). Saves one JSON per trip in `filesDir/trips_offline`: chart summary and up to 12 berths (reads the chart if out and not saved), coach and rake, platform, last live status (also kept by `callKept`), timetable with platforms, usual delay, PNR, and fetches both station layouts (kept 30 days by `StationLayouts`). Deleted 6 h after the scheduled arrival (`endsAt`; pruned by `TripBundles.all`, also in the worker). Listed in Trips.
+- **Coach on the station map**: `Route.StationLayout` has `coach`, `coachFrac` (`CoachSpot.fraction()`: place along the train, 0 = engine) and `towards` (next station). `StationLayouts.coachPoint` puts the engine at the platform end nearer `towards` and places the coach over 90% of the platform's length; `accessNear` lists the nearest bridge, subway, stairs, lift and gate. Opened from the berth sheet ("Where on the platform", `CoachGuideCard(onMap)`) and the quick actions. Find my way starts at "Your coach".
+- **Widgets** (`work/JourneyWidgets.kt`, `TripWidget`, `ChartWidget`, layouts `widget_trip`/`widget_chart`): next journey (live countdown to departure with a `Chronometer`, platform, coach, delay) and chart countdown (then "Chart N out · X free"). Refreshed by `WidgetWorker` (worker runs, app opens, widget added).
+- **Image share cards** (`ui/ShareCards.kt`, FileProvider `${applicationId}.share`, `res/xml/share_paths.xml`): 1080 px PNG with the text as caption, falls back to text. Used by live status Share, Show the TTE share, and Share journey (`journeyCard`).
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -262,4 +269,5 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 | 4.9.0 | 25 | `d77aa3a6…` | 30,159,856 | `cdccd22` |
 | 4.9.1 | 26 | `e49cf7af…` | 30,159,852 | `012417a` |
 | 4.9.2 | 27 | `2771e3c0…` | 30,159,856 | `579382d` |
-| **4.10.0** | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30176240 | see `git log` |
+| 4.10.0 | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30,176,240 | `48b01c4` |
+| **4.11.0** | 29 | `0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118` | 30213616 | see `git log` |

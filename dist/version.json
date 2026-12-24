@@ -1,12 +1,12 @@
 {
-  "versionCode": 28,
-  "versionName": "4.10.0",
+  "versionCode": 29,
+  "versionName": "4.11.0",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894",
-  "size": 30176240,
+  "sha256": "0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118",
+  "size": 30213616,
   "notes": [
-    "Delay badges on train lists and a risk warning for tight changes",
-    "Silent wake-up alarm and a previous-halt alarm trigger",
-    "True black theme and screen reader labels"
+    "Save a trip offline in one card",
+    "Station map shows where your coach stops",
+    "Next journey and chart countdown widgets, image share cards"
   ]
 }

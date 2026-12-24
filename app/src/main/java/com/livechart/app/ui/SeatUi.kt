@@ -274,6 +274,7 @@ fun BerthDetailSheet(
     onLayout: () -> Unit,
     onDismiss: () -> Unit,
     guide: CoachSpot? = null,
+    onStationMap: ((CoachSpot) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val mine = r.vacancies.filter { it.cls == ref.cls && it.coach == ref.coach && it.berthNo == ref.berthNo }
@@ -295,7 +296,7 @@ fun BerthDetailSheet(
                 }
                 Pill(stateLabel(state), stateColor(state))
             }
-            if (guide != null) CoachGuideCard(guide)
+            if (guide != null) CoachGuideCard(guide, onStationMap?.let { f -> { f(guide) } })
             QuotaNote(
                 (mine.filter { it.toIdx > r.boardIdx && it.fromIdx < r.destIdx }.map { it.quota } +
                     chart?.segments?.filter { !it.occupied }?.map { it.quota }.orEmpty()).toSet(),

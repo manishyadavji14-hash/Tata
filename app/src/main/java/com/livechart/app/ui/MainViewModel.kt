@@ -33,8 +33,14 @@ sealed interface Route {
     /** Charts saved on the phone, to open without typing anything (and without internet). */
     data object SavedCharts : Route
     data object About : Route
+    /** One trip saved for offline use (seats, coach, timetable, live status, station maps, PNR). */
+    data class OfflineTrip(val trainNo: String, val trainName: String, val from: String, val to: String, val date: String, val srcDate: String?, val cls: String?) : Route
     /** Platforms, foot overbridges, gates and facilities of a station; `platform` highlights one (a train's platform). */
-    data class StationLayout(val code: String, val name: String, val platform: String? = null) : Route
+    data class StationLayout(
+        val code: String, val name: String, val platform: String? = null,
+        /** The user's coach and where it stops along the train (0 = engine end, 1 = last coach), and the next station the train runs towards. */
+        val coach: String? = null, val coachFrac: Float? = null, val towards: String? = null,
+    ) : Route
     /** Journeys with one change at a junction, when direct trains have no seat. */
     data class OneChange(val from: String, val fromName: String, val to: String, val toName: String, val date: String) : Route
 }

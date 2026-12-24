@@ -88,7 +88,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun doWork(): Result {
         val store = LocalStore(applicationContext)
-        if (LiveWidget.ids(applicationContext).isNotEmpty()) LiveWidget.refreshAll(applicationContext)
+        if (LiveWidget.ids(applicationContext).isNotEmpty() || JourneyWidgets.any(applicationContext)) LiveWidget.refreshAll(applicationContext)
         if (!store.notifications) return Result.success()
         if (store.bgMode == "journeys" && !somethingSoon(store)) return Result.success()
         val hi = store.language == "hi"
@@ -99,6 +99,7 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val irctc = IrctcClient(applicationContext)
         try {
         // Charts of journeys that are over are of no use: delete them (routes are saved, so this needs no network).
+        safely { com.livechart.app.ui.TripBundles.all(applicationContext) }
         safely { com.livechart.app.ui.ChartCache.pruneFinished(applicationContext) { com.livechart.app.ui.destFor(store, it) } }
         // The worker may run in a fresh process: read the comfort choice from the phone, not from memory.
         val comfort = ComfortPrefs.load(applicationContext)
