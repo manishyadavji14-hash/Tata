@@ -47,7 +47,8 @@ object PassingTimes {
      */
     fun probablyPassed(s: LiveStatus, est: LiveEstimate, route: Map<Int, Pair<String, String>>, now: LocalDateTime = TimeUtil.nowIst()): Triple<Int, String, String>? {
         val p = est.position ?: return null
-        if (est.gps || p.notStarted || p.atStation || (est.reportAgeMin ?: 0) < 3) return null
+        val age = est.reportAgeMin ?: 0
+        if (est.gps || p.notStarted || p.atStation || age < 3 || age > LivePosition.MAX_GUESS_MIN) return null
         val a = s.stops.getOrNull(p.anchorIdx) ?: return null
         val b = s.stops.getOrNull(p.anchorIdx + 1) ?: return null
         val between = route.filterKeys { it > a.wttSr && it < b.wttSr }.toSortedMap()

@@ -1,12 +1,11 @@
 {
-  "versionCode": 30,
-  "versionName": "4.12.0",
+  "versionCode": 31,
+  "versionName": "4.12.1",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242",
+  "sha256": "16ba6c1777afa283d7c0a3609300ab49c94da066e5b7033c9a18823993196172",
   "size": 30230052,
   "notes": [
-    "Safety and stability fixes across the app",
-    "Exact Tatkal reminders and full-screen alarm permission prompts",
-    "New speedometer with dial and speed graph"
+    "Type a station right on Home, top 5 matches as you type",
+    "Live status no longer guesses far ahead when NTES reports are late"
   ]
 }

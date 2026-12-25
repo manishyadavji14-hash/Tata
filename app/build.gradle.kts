@@ -14,8 +14,8 @@ android {
         applicationId = "com.livechart.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "4.12.0"
+        versionCode = 31
+        versionName = "4.12.1"
         // The on-device AI engine only ships 64-bit ARM code to keep the APK small.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

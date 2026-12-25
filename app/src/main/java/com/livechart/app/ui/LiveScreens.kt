@@ -741,6 +741,7 @@ private fun ReportAge(est: com.livechart.app.data.LiveEstimate, color: Color) {
     val age = est.reportAgeMin ?: return
     val txt = when {
         age < 1 -> t("NTES report just now")
+        age > com.livechart.app.data.LivePosition.MAX_GUESS_MIN -> t("No NTES report for {0} min. Shown at the last reported place; the train may be held or further on.").withArgs("$age")
         else -> "${t("NTES report")} $age ${t("min old")}" + if (est.position?.estimated == true) " · " + t("position estimated") else ""
     }
     Text(txt, color = if (age >= 10) SwitchAmber else color, style = MaterialTheme.typography.labelSmall)

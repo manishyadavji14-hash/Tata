@@ -152,7 +152,8 @@ object StationDb {
                 n.startsWith(q) -> 3
                 code.length in 2..5 && i.code.startsWith(code) -> 4
                 words.any { it.startsWith(q) } -> 5
-                q.length >= 3 && n.contains(q) -> 6
+                // Letters inside a word ("coim-BA-tore" for "mba") only for longer queries, where they mean something.
+                q.length >= 4 && n.contains(q) -> 6
                 q.length >= 4 && n.replace(" ", "").contains(q.replace(" ", "")) -> 7
                 else -> continue
             }

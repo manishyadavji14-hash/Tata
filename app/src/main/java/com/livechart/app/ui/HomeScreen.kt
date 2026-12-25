@@ -3,6 +3,7 @@ package com.livechart.app.ui
 import com.livechart.app.data.rethrowIfCancelled
 import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -124,12 +125,20 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        PlannerStation(true, from, t("From station")) { pick = "from" }
+                        InlineStationField(true, from, t("From station"), recentStations) { s ->
+                            val name = (StationDb.name(s.code) ?: s.name).toTitleCase()
+                            nav.addSearch(RecentSearch("station", name, "", s.code, ""))
+                            nav.setJourney(s.code to name, if (to?.first == s.code) from else to)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.padding(start = 10.dp).width(2.dp).height(14.dp).background(MaterialTheme.colorScheme.outlineVariant))
                             HorizontalDivider(Modifier.padding(start = 22.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                         }
-                        PlannerStation(false, to, t("To station")) { pick = "to" }
+                        InlineStationField(false, to, t("To station"), recentStations) { s ->
+                            val name = (StationDb.name(s.code) ?: s.name).toTitleCase()
+                            nav.addSearch(RecentSearch("station", name, "", s.code, ""))
+                            nav.setJourney(if (from?.first == s.code) to else from, s.code to name)
+                        }
                     }
                     Box(
                         Modifier.padding(start = 8.dp).size(46.dp).shadow(5.dp, CircleShape).clip(CircleShape)
@@ -475,6 +484,72 @@ private fun RecentTrainShortcuts(nav: MainViewModel, chart: AppViewModel) {
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+
+/**
+ * A From / To row you type into right on Home: the top 5 stations by code or name appear under it as you type
+ * (offline list), with recent stations when it is empty. Picking one fills the row and closes the list.
+ */
+@Composable
+private fun InlineStationField(isFrom: Boolean, picked: Pair<String, String>?, hint: String, recent: List<NtesStation>, onPick: (NtesStation) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    remember { StationDb.init(ctx) }
+    val tint = if (isFrom) Brand.green else Brand.red
+    fun done(s: NtesStation) { onPick(s); editing = false; q = ""; keyboard?.hide() }
+    if (!editing) {
+        PlannerStation(isFrom, picked, hint) { editing = true }
+        return
+    }
+    val offline = remember(q) {
+        if (q.isBlank()) recent.take(5) else StationDb.search(q, 5).map { NtesStation(it.code, it.name) }
+    }
+    // The offline list is from 2016: new stations and codes are looked up on NTES when it has fewer than 5.
+    val online by androidx.compose.runtime.produceState(emptyList<NtesStation>(), q) {
+        value = emptyList()
+        if (q.trim().length < 2 || offline.size >= 5) return@produceState
+        kotlinx.coroutines.delay(350)
+        value = safely { Ntes.client.findStations(q.trim()) }.getOrDefault(emptyList())
+    }
+    val results = (offline + online.filter { o -> offline.none { it.code.equals(o.code, true) } }).take(5)
+    androidx.compose.runtime.LaunchedEffect(Unit) { safely { focus.requestFocus() } }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (isFrom) Icons.Default.LocationOn else Icons.Default.Flag, null, tint = tint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.size(10.dp))
+            androidx.compose.foundation.text.BasicTextField(
+                q, { q = it }, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Brand.blue),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { results.firstOrNull()?.let { done(it) } }),
+                modifier = Modifier.weight(1f).focusRequester(focus).padding(vertical = 6.dp),
+                decorationBox = { inner -> Box { if (q.isEmpty()) Text(t("Station code or name"), color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } },
+            )
+            IconButton(onClick = { editing = false; q = ""; keyboard?.hide() }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Close, t("Close"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                if (q.isBlank() && results.isNotEmpty()) Text(t("Recent stations"), Modifier.padding(start = 12.dp, top = 4.dp),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (q.isNotBlank() && results.isEmpty()) Text(t("No station found"), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                results.forEach { s ->
+                    Row(Modifier.fillMaxWidth().clickable { done(s) }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CodeBadge(s.code, 56)
+                        Spacer(Modifier.size(10.dp))
+                        Text((StationDb.name(s.code) ?: s.name).toTitleCase(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }

@@ -115,6 +115,9 @@ object LivePosition {
      * move the train along by time: if the expected arrival at the next halt has
      * passed, the train is probably there (marked as estimated).
      */
+    /** Longest gap (minutes) since the last NTES report that the app still moves the train forward by time. */
+    const val MAX_GUESS_MIN = 20L
+
     fun estimate(s: LiveStatus, now: java.time.LocalDateTime = TimeUtil.nowIst()): LiveEstimate {
         val p = locate(s)
         val reportAt = reportTime(s)
@@ -124,6 +127,9 @@ object LivePosition {
         if (p == null || p.notStarted || s.reachedDestination || next == null) return LiveEstimate(p, reportAt, age, nextEta, etaEst, p?.kmToNext)
 
         val stale = age != null && age >= 3
+        // After 20 minutes without a report the train is often held at a signal or a station: moving it on by the
+        // timetable would claim stations it has not reached. Stay at the last report and let the screen say so.
+        if (age != null && age > MAX_GUESS_MIN) return LiveEstimate(p, reportAt, age, nextEta, etaEst, p.kmToNext)
         if (p.atStation) {
             // Standing at a halt: if the expected departure has passed, it has probably left.
             val dep = expectedDeparture(s, s.stops[p.anchorIdx])

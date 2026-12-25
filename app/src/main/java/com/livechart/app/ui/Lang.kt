@@ -902,5 +902,11 @@ By using Livechart you agree that:
         "Probably at {0}" to "शायद {0} पर",
         "Safer and steadier: key and model checks, exact Tatkal times, alarm fixes, correct dates around New Year, many smaller fixes" to "ज़्यादा सुरक्षित और भरोसेमंद: की और मॉडल की जाँच, तत्काल का सही समय, अलार्म सुधार, नए साल के आसपास सही तारीखें, कई छोटे सुधार",
         "New speedometer: dial, 3-minute graph, moving time, screen stays on" to "नया स्पीडोमीटर: डायल, 3 मिनट का ग्राफ़, चलने का समय, स्क्रीन चालू रहती है",
+        // 4.12.1
+        "Station code or name" to "स्टेशन कोड या नाम",
+        "No station found" to "कोई स्टेशन नहीं मिला",
+        "No NTES report for {0} min. Shown at the last reported place; the train may be held or further on." to "{0} मिनट से NTES रिपोर्ट नहीं। ट्रेन पिछली बताई जगह पर दिखाई गई है; वह रुकी हुई या आगे हो सकती है।",
+        "Type a station right on Home: top 5 matches as you type" to "होम पर ही स्टेशन लिखें: लिखते समय 5 सबसे मिलते नाम",
+        "Live status no longer guesses far ahead when NTES reports are late" to "NTES रिपोर्ट देर से आने पर लाइव स्टेटस अब बहुत आगे का अनुमान नहीं लगाता",
     )
 }

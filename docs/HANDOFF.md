@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.12.0** (versionCode 30), 19 Dec 2026 (see "4.12" below). Backlog empty. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.12.1** (versionCode 31), 25 Dec 2026 (see "4.12.1" below). Backlog empty. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -263,6 +263,11 @@ From a second outside review; all items done:
 - Polish: 7 duplicate Hindi keys removed; `liveSummary(s, hi)` and share card labels translated (`Lang.hindiNow`); scan banner 16 dp from the bottom on pushed screens.
 - Speedometer (`ui/Speedometer.kt`): 240° dial to 160 km/h with top-speed mark, smoothed speed ignoring poor fixes, 3-minute graph, moving time and moving-only average, pause, no-signal notice, screen kept on.
 
+## 4.12.1: inline station search, cautious live estimate
+
+- Home From/To rows are typed into directly (`InlineStationField` in `HomeScreen.kt`): top 5 from `StationDb.search`, recent stations when empty, NTES `findStations` fills up to 5 when the offline 2016 list has fewer. `StationDb.search`: substring-in-name matches only for queries of 4+ letters ("mba" no longer finds Coimbatore).
+- `LivePosition.MAX_GUESS_MIN` = 20: with an older NTES report the train stays at the last reported place (no "probably at/passed" by timetable), and the live screen says so. Why other apps differ: Where is My Train places trains from passengers' phones (cell towers, offline) and its own servers; Livechart only has NTES reports, which can be 10-20+ min late.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -283,4 +288,5 @@ From a second outside review; all items done:
 | 4.9.2 | 27 | `2771e3c0…` | 30,159,856 | `579382d` |
 | 4.10.0 | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30,176,240 | `48b01c4` |
 | 4.11.0 | 29 | `0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118` | 30,213,616 | `943ca85` |
-| **4.12.0** | 30 | `20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242` | 30230052 | see `git log` |
+| 4.12.0 | 30 | `20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242` | 30,230,052 | `dbfd6ad` |
+| **4.12.1** | 31 | `16ba6c1777afa283d7c0a3609300ab49c94da066e5b7033c9a18823993196172` | 30230052 | see `git log` |

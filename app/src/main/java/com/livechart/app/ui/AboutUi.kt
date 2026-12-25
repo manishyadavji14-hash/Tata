@@ -42,6 +42,8 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Type a station right on Home: top 5 matches as you type",
+    "Live status no longer guesses far ahead when NTES reports are late",
     "Safer and steadier: key and model checks, exact Tatkal times, alarm fixes, correct dates around New Year, many smaller fixes",
     "New speedometer: dial, 3-minute graph, moving time, screen stays on",
     "Save a trip offline: seats, coach position, timetable, platforms, station maps and PNR in one card",
