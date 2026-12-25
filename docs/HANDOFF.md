@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.12.1** (versionCode 31), 25 Dec 2026 (see "4.12.1" below). Backlog empty. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.12.2** (versionCode 32), 25 Dec 2026 (see "4.12.2" below). Backlog empty. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -268,6 +268,12 @@ From a second outside review; all items done:
 - Home From/To rows are typed into directly (`InlineStationField` in `HomeScreen.kt`): top 5 from `StationDb.search`, recent stations when empty, NTES `findStations` fills up to 5 when the offline 2016 list has fewer. `StationDb.search`: substring-in-name matches only for queries of 4+ letters ("mba" no longer finds Coimbatore).
 - `LivePosition.MAX_GUESS_MIN` = 20: with an older NTES report the train stays at the last reported place (no "probably at/passed" by timetable), and the live screen says so. Why other apps differ: Where is My Train places trains from passengers' phones (cell towers, offline) and its own servers; Livechart only has NTES reports, which can be 10-20+ min late.
 
+## 4.12.2: keyboard, next train, live position in station lists
+
+- Home: planner back above Recent trains; `InlineStationField` uses `BringIntoViewRequester` (re-run when the keyboard height or the list changes); the tab bar hides while the keyboard is open (`WindowInsets.isImeVisible` in `Tabs`).
+- Find trains: for today or all dates with Departure sort, the list scrolls to one train before the first that leaves at or after now − 10 min, with a "Showing trains from now · N have left · Earlier" strip.
+- Seats search: `StationPickerDialog` has `focusIdx`, `liveIdx`, `liveText`; `liveIndex(schedule)` (SearchScreen.kt) finds the running instance's anchor station. Boarding list opens there; destination list opens after the later of boarding and the train's position.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -289,4 +295,5 @@ From a second outside review; all items done:
 | 4.10.0 | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30,176,240 | `48b01c4` |
 | 4.11.0 | 29 | `0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118` | 30,213,616 | `943ca85` |
 | 4.12.0 | 30 | `20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242` | 30,230,052 | `dbfd6ad` |
-| **4.12.1** | 31 | `16ba6c1777afa283d7c0a3609300ab49c94da066e5b7033c9a18823993196172` | 30230052 | see `git log` |
+| 4.12.1 | 31 | `16ba6c1777afa283d7c0a3609300ab49c94da066e5b7033c9a18823993196172` | 30,230,052 | `96c4e2e` |
+| **4.12.2** | 32 | `0721f62b89389d05fe3154aa8b76816456eaaa1525343f9dad33fd8d09c862de` | 30246440 | see `git log` |

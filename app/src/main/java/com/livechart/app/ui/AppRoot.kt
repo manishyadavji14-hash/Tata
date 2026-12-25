@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,10 +115,13 @@ fun AppRoot(nav: MainViewModel, chart: AppViewModel) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun Tabs(nav: MainViewModel, chart: AppViewModel) {
+    // While the keyboard is open the tab bar steps aside, so typing has the whole screen above the keyboard.
+    val imeOpen = WindowInsets.isImeVisible
     Scaffold(bottomBar = {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, modifier = Modifier.shadow(10.dp)) {
+        if (!imeOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, modifier = Modifier.shadow(10.dp)) {
             listOf(
                 Triple(Tab.Home, Icons.Default.Home, "Home"),
                 Triple(Tab.Live, Icons.Default.ShareLocation, "Live"),

@@ -3,6 +3,7 @@ package com.livechart.app.ui
 import com.livechart.app.data.rethrowIfCancelled
 import com.livechart.app.data.safely
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -115,9 +117,6 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            // The 4 trains looked at last, one tap away (live status, or seats for a journey).
-            RecentTrainShortcuts(nav, chart)
-
             // Journey planner: the main job of the app. The stations stay as the user left them.
             SectionCard {
                 Text(t("Plan your journey"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -182,6 +181,9 @@ fun HomeScreen(nav: MainViewModel, chart: AppViewModel) {
                     nav.open(Route.Between(f.first, f.second, tt.first, tt.second, date = if (day != today) day.toString() else null))
                 })
             }
+
+            // The 4 trains looked at last, one tap away (live status, or seats for a journey).
+            RecentTrainShortcuts(nav, chart)
 
             // Services
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -494,6 +496,7 @@ private fun RecentTrainShortcuts(nav: MainViewModel, chart: AppViewModel) {
  * A From / To row you type into right on Home: the top 5 stations by code or name appear under it as you type
  * (offline list), with recent stations when it is empty. Picking one fills the row and closes the list.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun InlineStationField(isFrom: Boolean, picked: Pair<String, String>?, hint: String, recent: List<NtesStation>, onPick: (NtesStation) -> Unit) {
     var editing by remember { mutableStateOf(false) }
@@ -504,6 +507,10 @@ private fun InlineStationField(isFrom: Boolean, picked: Pair<String, String>?, h
     remember { StationDb.init(ctx) }
     val tint = if (isFrom) Brand.green else Brand.red
     fun done(s: NtesStation) { onPick(s); editing = false; q = ""; keyboard?.hide() }
+    // While typing, the field and its list are scrolled up above the keyboard (again whenever the list changes size).
+    val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(density)
     if (!editing) {
         PlannerStation(isFrom, picked, hint) { editing = true }
         return
@@ -520,7 +527,11 @@ private fun InlineStationField(isFrom: Boolean, picked: Pair<String, String>?, h
     }
     val results = (offline + online.filter { o -> offline.none { it.code.equals(o.code, true) } }).take(5)
     androidx.compose.runtime.LaunchedEffect(Unit) { safely { focus.requestFocus() } }
-    Column {
+    androidx.compose.runtime.LaunchedEffect(imeBottom, results.size) {
+        kotlinx.coroutines.delay(120)
+        safely { bring.bringIntoView() }
+    }
+    Column(Modifier.bringIntoViewRequester(bring)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (isFrom) Icons.Default.LocationOn else Icons.Default.Flag, null, tint = tint, modifier = Modifier.size(22.dp))
             Spacer(Modifier.size(10.dp))

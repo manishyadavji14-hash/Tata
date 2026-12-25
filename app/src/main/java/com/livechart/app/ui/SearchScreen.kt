@@ -177,8 +177,19 @@ fun SearchScreen(vm: AppViewModel, onSavedCharts: (() -> Unit)? = null, onAllTra
 
     if (watch) SeatWatchDialog(ComfortPrefs.current, "${vm.trainNo} · ${vm.boarding.orEmpty()} → ${vm.destination.orEmpty()}",
         onSave = { vm.addWatch(it); watch = false; watchSaved = true }, onDismiss = { watch = false })
+    // Where this train is right now (NTES), so the station lists open there instead of at the first station.
+    val ctxL = androidx.compose.ui.platform.LocalContext.current
+    val live by androidx.compose.runtime.produceState<Pair<Int, String>?>(null, schedule?.trainNo, pickBoarding || pickDest) {
+        val s = schedule ?: return@produceState
+        if (!(pickBoarding || pickDest) || value != null) return@produceState
+        value = com.livechart.app.data.safely { liveIndex(s) }.getOrNull()
+    }
+    val hi = LocalHindi.current
+    val liveText = live?.let { (i, head) -> head.ifBlank { Lang.t(hi, "Train is near {0}").withArgs(schedule?.stations?.getOrNull(i)?.name.orEmpty()) } }
     if (pickBoarding && schedule != null) {
-        StationPickerDialog(t("Boarding station"), schedule.stations, 0, schedule.stations.lastIndex - 1, onPick = {
+        val cur = schedule.stations.indexOfFirst { it.code == vm.boarding }
+        StationPickerDialog(t("Boarding station"), schedule.stations, 0, schedule.stations.lastIndex - 1,
+            focusIdx = live?.first ?: cur.takeIf { it >= 0 }, liveIdx = live?.first, liveText = liveText, onPick = {
             vm.boarding = it.code
             val b = schedule.stations.indexOf(it)
             val d = schedule.stations.indexOfFirst { s -> s.code == vm.destination }
@@ -188,7 +199,11 @@ fun SearchScreen(vm: AppViewModel, onSavedCharts: (() -> Unit)? = null, onAllTra
     }
     if (pickDest && schedule != null) {
         val b = schedule.stations.indexOfFirst { it.code == vm.boarding }
-        StationPickerDialog(t("Destination station"), schedule.stations, b + 1, schedule.stations.lastIndex, onPick = {
+        val cur = schedule.stations.indexOfFirst { it.code == vm.destination }
+        // Destination: from the later of your boarding station and where the train is now.
+        val from = maxOf(b + 1, (live?.first ?: -1) + 1)
+        StationPickerDialog(t("Destination station"), schedule.stations, b + 1, schedule.stations.lastIndex,
+            focusIdx = cur.takeIf { it > b } ?: from, liveIdx = live?.first, liveText = liveText, onPick = {
             vm.destination = it.code
             pickDest = false
         }, onDismiss = { pickDest = false })
@@ -217,4 +232,20 @@ private fun StationField(label: String, station: com.livechart.app.data.Station?
             }
         }
     }
+}
+
+
+/**
+ * Index in the route of the station the train is at or last passed on its run now (NTES), with the headline.
+ * Null when it is not running.
+ */
+internal suspend fun liveIndex(s: com.livechart.app.data.Schedule): Pair<Int, String>? {
+    val (_, runs) = Ntes.client.instances(s.trainNo, keep = true)
+    val run = runs.firstOrNull { it.status == 1 } ?: return null
+    val st = Ntes.client.liveStatus(s.trainNo, run.startDate, keep = true)
+    val p = com.livechart.app.data.LivePosition.estimate(st).position ?: return null
+    if (p.notStarted || st.reachedDestination) return null
+    val code = st.stops.getOrNull(p.anchorIdx)?.code ?: return null
+    val i = s.stations.indexOfFirst { it.code == code }.takeIf { it >= 0 } ?: return null
+    return i to (liveSummary(st)?.headline ?: "")
 }

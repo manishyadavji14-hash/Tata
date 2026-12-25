@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -531,6 +532,34 @@ fun FindTrainsScreen(nav: MainViewModel, route: Route.Between) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(12.dp))
                     Text(t("Finding trains…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            // Today (or all dates) sorted by departure: open at the next train that has not left yet, with one
+            // already-left train above it so the list does not look cut off. Earlier trains are a scroll up.
+            val firstGroup = vm.groups.firstOrNull()
+            val upcoming = remember(firstGroup, vm.date, vm.sort) {
+                val today = today()
+                if (firstGroup == null || vm.sort != TrainSort.Departure || (vm.date != null && vm.date != today)) null else {
+                    val now = TimeUtil.nowIst().toLocalTime()
+                    val d = vm.date
+                    val on = vm.sorted(firstGroup.trains).let { l -> if (d == null) l else l.filter { vm.runsOn(it, d) != false } }
+                    val i = on.indexOfFirst { tr ->
+                        safely { java.time.LocalTime.parse(TimeUtil.hhmm(tr.dep)) }.getOrNull()?.let { !it.isBefore(now.minusMinutes(10)) } == true
+                    }
+                    // Item 0 is the sticky header; each train is one item after it.
+                    if (i > 1) i to on.size else null
+                }
+            }
+            LaunchedEffect(upcoming) {
+                val (i, _) = upcoming ?: return@LaunchedEffect
+                if (vm.listState.firstVisibleItemIndex == 0 && vm.listState.firstVisibleItemScrollOffset == 0) vm.listState.animateScrollToItem(i)
+            }
+            if (upcoming != null) Surface(color = soft(Brand.blue, 0.10f), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("Showing trains from now · {0} have left").withArgs("${upcoming.first}"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    val sc = rememberCoroutineScope()
+                    Text(t("Earlier"), color = Brand.blue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clickable { sc.launch { vm.listState.animateScrollToItem(0) } }.padding(4.dp))
                 }
             }
             LazyColumn(Modifier.fillMaxSize(), state = vm.listState) {

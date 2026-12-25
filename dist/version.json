@@ -1,11 +1,12 @@
 {
-  "versionCode": 31,
-  "versionName": "4.12.1",
+  "versionCode": 32,
+  "versionName": "4.12.2",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "16ba6c1777afa283d7c0a3609300ab49c94da066e5b7033c9a18823993196172",
-  "size": 30230052,
+  "sha256": "0721f62b89389d05fe3154aa8b76816456eaaa1525343f9dad33fd8d09c862de",
+  "size": 30246440,
   "notes": [
-    "Type a station right on Home, top 5 matches as you type",
-    "Live status no longer guesses far ahead when NTES reports are late"
+    "Station suggestions stay above the keyboard",
+    "Find trains opens at the next train",
+    "Station lists open where the train is now"
   ]
 }

@@ -189,8 +189,16 @@ fun StationPickerDialog(
     enabledTo: Int,
     onPick: (Station) -> Unit,
     onDismiss: () -> Unit,
+    /** Station the list opens at (the train's live position, or the station chosen before). */
+    focusIdx: Int? = null,
+    /** Where the train is now, for the "Train is here" mark. */
+    liveIdx: Int? = null,
+    liveText: String? = null,
 ) {
     var query by remember { mutableStateOf("") }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Open one row above the focus station, so the train's last stop is in sight too.
+    androidx.compose.runtime.LaunchedEffect(focusIdx) { focusIdx?.let { if (query.isBlank()) listState.scrollToItem((it - 1).coerceAtLeast(0)) } }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.padding(16.dp)) {
@@ -211,7 +219,10 @@ fun StationPickerDialog(
                 val filtered = stations.withIndex().filter { (_, s) ->
                     q.isEmpty() || s.code.contains(q, true) || s.name.contains(q, true)
                 }
-                LazyColumn(Modifier.fillMaxHeight()) {
+                if (liveText != null) Surface(color = soft(Brand.blue, 0.10f), shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Text("🚆 $liveText", Modifier.padding(10.dp), style = MaterialTheme.typography.labelMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                }
+                LazyColumn(Modifier.fillMaxHeight(), state = listState) {
                     itemsIndexed(filtered, key = { _, it -> it.index }) { _, (i, s) ->
                         val enabled = i in enabledFrom..enabledTo
                         Row(
@@ -225,7 +236,10 @@ fun StationPickerDialog(
                             val c = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline
                             Text("${i + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(24.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("${s.name} (${s.code})", color = c, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${s.name} (${s.code})", color = c, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (i == liveIdx) androidx.compose.ui.text.font.FontWeight.Bold else null)
+                                if (i == liveIdx) Text("🚆 " + t("Train is here now"), style = MaterialTheme.typography.labelSmall, color = Brand.blue,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                                 Text(
                                     "Day ${s.day} · arr ${s.arrival.ifBlank { "--" }} · dep ${s.departure.ifBlank { "--" }}",
                                     style = MaterialTheme.typography.bodySmall,

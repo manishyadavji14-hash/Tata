@@ -908,5 +908,11 @@ By using Livechart you agree that:
         "No NTES report for {0} min. Shown at the last reported place; the train may be held or further on." to "{0} मिनट से NTES रिपोर्ट नहीं। ट्रेन पिछली बताई जगह पर दिखाई गई है; वह रुकी हुई या आगे हो सकती है।",
         "Type a station right on Home: top 5 matches as you type" to "होम पर ही स्टेशन लिखें: लिखते समय 5 सबसे मिलते नाम",
         "Live status no longer guesses far ahead when NTES reports are late" to "NTES रिपोर्ट देर से आने पर लाइव स्टेटस अब बहुत आगे का अनुमान नहीं लगाता",
+        // 4.12.2
+        "Showing trains from now · {0} have left" to "अभी से आगे की ट्रेनें · {0} जा चुकी हैं",
+        "Earlier" to "पहले की",
+        "Train is here now" to "ट्रेन अभी यहाँ है",
+        "Train is near {0}" to "ट्रेन {0} के पास है",
+        "Station list stays above the keyboard; Find trains opens at the next train; station lists open where the train is now" to "स्टेशन सूची कीबोर्ड के ऊपर दिखती है; ट्रेन खोज अगली ट्रेन पर खुलती है; स्टेशन सूची वहाँ खुलती है जहाँ ट्रेन अभी है",
     )
 }
