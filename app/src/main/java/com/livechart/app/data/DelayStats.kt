@@ -29,7 +29,7 @@ object DelayStats {
         if (v.size < 5) return null
         val at = v[4].toLongOrNull() ?: return null
         if (System.currentTimeMillis() - at > KEEP_MS) return null
-        return DelayStat(station, v[0].toInt(), v[1].toInt(), v[2].toInt(), v[3].toInt(), at)
+        return DelayStat(station, v[0].toIntOrNull() ?: return null, v[1].toIntOrNull() ?: return null, v[2].toIntOrNull() ?: return null, v[3].toIntOrNull() ?: return null, at)
     }
 
     /** Delay in minutes at a stop of a finished or passing run: departure delay, else arrival delay. */

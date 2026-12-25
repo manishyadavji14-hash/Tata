@@ -42,6 +42,8 @@ const val CREATOR = "Maneesh Yadav"
 
 /** What this version brought, for About (English; translated through [t]). */
 val WHATS_NEW = listOf(
+    "Safer and steadier: key and model checks, exact Tatkal times, alarm fixes, correct dates around New Year, many smaller fixes",
+    "New speedometer: dial, 3-minute graph, moving time, screen stays on",
     "Save a trip offline: seats, coach position, timetable, platforms, station maps and PNR in one card",
     "Station map marks where your coach stops and the nearest stairs, bridge or gate",
     "New widgets: next journey and chart countdown; shares are now image cards",

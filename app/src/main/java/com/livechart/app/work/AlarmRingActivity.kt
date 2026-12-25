@@ -12,6 +12,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -45,16 +46,7 @@ class AlarmRingActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ContextCompat.registerReceiver(this, closer, IntentFilter(ACTION_CLOSE), ContextCompat.RECEIVER_NOT_EXPORTED)
         val hi = LocalStore(this).language == "hi"
-        val title = intent.getStringExtra("title").orEmpty()
-        val text = intent.getStringExtra("text").orEmpty()
-        // Silent wake-up: the screen starts dim and brightens over 30 seconds, and the circle pulses.
-        val gentle = intent.getBooleanExtra("gentle", false)
-        if (gentle) {
-            val h = android.os.Handler(mainLooper)
-            for (k in 0..15) h.postDelayed({
-                if (!isFinishing) window.attributes = window.attributes.apply { screenBrightness = (0.05f + k / 15f * 0.95f).coerceAtMost(1f) }
-            }, k * 2000L)
-        }
+        show(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1B3E)) {
@@ -86,7 +78,32 @@ class AlarmRingActivity : ComponentActivity() {
         }
     }
 
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var title by androidx.compose.runtime.mutableStateOf("")
+    private var text by androidx.compose.runtime.mutableStateOf("")
+    private var gentle by androidx.compose.runtime.mutableStateOf(false)
+
+    /** Reads the alarm from the intent; a second alarm (or a snooze ringing again) replaces the text on screen. */
+    private fun show(i: Intent?) {
+        title = i?.getStringExtra("title").orEmpty()
+        text = i?.getStringExtra("text").orEmpty()
+        gentle = i?.getBooleanExtra("gentle", false) == true
+        handler.removeCallbacksAndMessages(null)
+        // Silent wake-up: the screen starts dim and brightens over 30 seconds, and the circle pulses.
+        if (gentle) for (k in 0..15) handler.postDelayed({
+            if (!isFinishing) window.attributes = window.attributes.apply { screenBrightness = (0.05f + k / 15f * 0.95f).coerceAtMost(1f) }
+        }, k * 2000L)
+        else window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show(intent)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         safely { unregisterReceiver(closer) }
         super.onDestroy()
     }

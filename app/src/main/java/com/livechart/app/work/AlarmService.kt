@@ -64,6 +64,8 @@ class AlarmService : Service() {
         const val ACTION_STOP_RING = "stop_ring"
         const val ACTION_SNOOZE = "snooze"
         const val ACTION_TEST = "test"
+        /** Sent by AlarmManager when a snooze is over (survives the service being stopped meanwhile). */
+        const val ACTION_SNOOZE_FIRE = "snooze_fire"
         const val EXTRA_ID = "alarm_id"
 
         /** True while the service runs in this process (the worker then leaves the journey-day notification to it). */
@@ -123,6 +125,11 @@ class AlarmService : Service() {
             ACTION_STOP_RING -> stopRinging(snoozeMin = 0)
             ACTION_SNOOZE -> stopRinging(snoozeMin = 5)
             ACTION_TEST -> ring(null, Lang.t(hi(), "Test alarm"), Lang.t(hi(), "This is how your station alarm will sound."))
+            ACTION_SNOOZE_FIRE -> {
+                val id = intent.getLongExtra(EXTRA_ID, -1L)
+                // Only if the alarm still exists and was not switched off during the snooze.
+                LocalStore(this).alarms().firstOrNull { it.id == id && it.enabled }?.let { fire(it.copy(fired = false), Lang.t(hi(), "snoozed alarm")) }
+            }
         }
         if (loop == null) loop = scope.launch { run() }
         startGpsIfNeeded()
@@ -277,8 +284,14 @@ class AlarmService : Service() {
         ring(a.id, "${Lang.t(hi(), "Wake up! Your station is near")}: ${a.stationName}", "${a.trainNo} ${a.trainName} · $detail", a.gentle)
     }
 
+    /** The silent wake-up's "soft sound after a minute" step, cancelled when the alarm is stopped. */
+    private var gentleJob: Job? = null
+
     private fun ring(id: Long?, title: String, text: String, gentle: Boolean = false) {
         ringingId = id ?: -1L
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        // Android 14+: full-screen alarms need the user's permission; without it the alarm is a loud heads-up instead.
+        val fullScreen = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
         val stop = PendingIntent.getService(this, 2, Intent(this, AlarmService::class.java).setAction(ACTION_STOP_RING), PendingIntent.FLAG_IMMUTABLE)
         val snooze = PendingIntent.getService(this, 3, Intent(this, AlarmService::class.java).setAction(ACTION_SNOOZE), PendingIntent.FLAG_IMMUTABLE)
         val full = PendingIntent.getActivity(
@@ -292,7 +305,7 @@ class AlarmService : Service() {
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setFullScreenIntent(full, true)
+            .apply { if (fullScreen) setFullScreenIntent(full, true) }
             .setContentIntent(full)
             .setOngoing(true)
             .addAction(0, Lang.t(hi(), "Stop"), stop)
@@ -307,7 +320,8 @@ class AlarmService : Service() {
             if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, 1)) else @Suppress("DEPRECATION") v.vibrate(pattern, 1)
         }
         val myId = ringingId
-        scope.launch {
+        gentleJob?.cancel()
+        gentleJob = scope.launch {
             delay(60_000)
             if (ringingId != null && ringingId == myId) playSound(volume = 0.25f)
         }
@@ -316,16 +330,19 @@ class AlarmService : Service() {
     private fun playSound(volume: Float = 1f) {
         if (player != null) return
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        player = safely {
-            MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setDataSource(this@AlarmService, uri)
-                isLooping = true
-                setVolume(volume, volume)
-                prepare()
-                start()
-            }
-        }.getOrNull()
+        // Prepared in the background (prepare() can block the main thread); a failed player is always released.
+        val mp = MediaPlayer()
+        player = mp
+        val ok = safely {
+            mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            mp.setDataSource(this@AlarmService, uri)
+            mp.isLooping = true
+            mp.setVolume(volume, volume)
+            mp.setOnPreparedListener { if (player === it) safely { it.start() } }
+            mp.setOnErrorListener { p, _, _ -> releasePlayer(p); true }
+            mp.prepareAsync()
+        }.isSuccess
+        if (!ok) releasePlayer(mp)
         vibrator()?.let { v ->
             val pattern = longArrayOf(0, 800, 600)
             if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, 0)) else @Suppress("DEPRECATION") v.vibrate(pattern, 0)
@@ -336,27 +353,42 @@ class AlarmService : Service() {
         (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
     } else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)
 
+    private fun releasePlayer(p: MediaPlayer? = player) {
+        if (p == null) return
+        safely { if (p.isPlaying) p.stop() }
+        safely { p.release() }
+        if (player === p) player = null
+    }
+
     private fun stopRinging(snoozeMin: Int) {
-        player?.runCatching { stop(); release() }
-        player = null
+        gentleJob?.cancel(); gentleJob = null
+        releasePlayer()
         vibrator()?.cancel()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(ID_RING)
         sendBroadcast(Intent(AlarmRingActivity.ACTION_CLOSE).setPackage(packageName))
         val id = ringingId
         ringingId = null
         if (snoozeMin > 0 && id != null && id > 0) {
-            // Re-arm by moving the threshold: ring again in about `snoozeMin` minutes.
-            scope.launch {
-                delay(snoozeMin * 60_000L)
-                LocalStore(this@AlarmService).alarms().firstOrNull { it.id == id }?.let { fire(it.copy(fired = false), Lang.t(hi(), "snoozed alarm")) }
+            // AlarmManager wakes the service again even if Android stopped it meanwhile.
+            val am = getSystemService(android.app.AlarmManager::class.java)
+            val pi = PendingIntent.getForegroundService(this, 6, Intent(this, AlarmService::class.java).setAction(ACTION_SNOOZE_FIRE).putExtra(EXTRA_ID, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val at = System.currentTimeMillis() + snoozeMin * 60_000L
+            safely {
+                if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+                else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
             }
         }
     }
 
     override fun onDestroy() {
         running = false
-        player?.runCatching { stop(); release() }
+        gentleJob?.cancel()
+        releasePlayer()
         vibrator()?.cancel()
+        // Nothing keeps ringing once the service is gone.
+        safely { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(ID_RING) }
+        safely { sendBroadcast(Intent(AlarmRingActivity.ACTION_CLOSE).setPackage(packageName)) }
         listener?.let { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) }
         scope.cancel()
         super.onDestroy()

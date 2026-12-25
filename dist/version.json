@@ -1,12 +1,12 @@
 {
-  "versionCode": 29,
-  "versionName": "4.11.0",
+  "versionCode": 30,
+  "versionName": "4.12.0",
   "apk": "https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk",
-  "sha256": "0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118",
-  "size": 30213616,
+  "sha256": "20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242",
+  "size": 30230052,
   "notes": [
-    "Save a trip offline in one card",
-    "Station map shows where your coach stops",
-    "Next journey and chart countdown widgets, image share cards"
+    "Safety and stability fixes across the app",
+    "Exact Tatkal reminders and full-screen alarm permission prompts",
+    "New speedometer with dial and speed graph"
   ]
 }

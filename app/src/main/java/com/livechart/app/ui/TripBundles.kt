@@ -1,6 +1,7 @@
 package com.livechart.app.ui
 
 import android.content.Context
+import com.livechart.app.data.after
 import com.livechart.app.data.ChartWindow
 import com.livechart.app.data.Composition
 import com.livechart.app.data.DelayStats
@@ -12,6 +13,8 @@ import com.livechart.app.data.StationLayouts
 import com.livechart.app.data.TimeUtil
 import com.livechart.app.data.safely
 import com.livechart.app.work.ChartReader
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,6 +40,10 @@ data class TripBundle(
 )
 
 object TripBundles {
+    /** Goes up on every save or delete, so lists of saved trips read the folder again. */
+    var version by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
     private fun dir(ctx: Context) = File(ctx.filesDir, "trips_offline").apply { mkdirs() }
 
     fun key(trainNo: String, date: String, from: String, to: String) = "${trainNo}_${date}_${from}_$to".replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -52,7 +59,7 @@ object TripBundles {
         }.sortedBy { it.date + it.leaves }
     }
 
-    fun delete(ctx: Context, key: String) { File(dir(ctx), "$key.json").delete() }
+    fun delete(ctx: Context, key: String) { File(dir(ctx), "$key.json").delete(); version++ }
 
     /**
      * Collects everything for the trip and saves it. Each part is optional: what cannot be fetched (no chart yet, no
@@ -113,14 +120,15 @@ object TripBundles {
                 leaves = if (b >= 0) TimeUtil.hhmm(s.stations[b].departure.ifBlank { s.stations[b].arrival }) else "",
                 headline = live?.let { liveSummary(it)?.headline }, delayMin = live?.delayMin?.toIntOrNull(), liveAt = if (live != null) (live.savedAt.takeIf { it > 0 } ?: System.currentTimeMillis()) else 0L,
                 platform = stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" },
-                towards = live?.stops?.getOrNull(live.stops.indexOfFirst { it.code == j.from } + 1)?.code ?: s.stations.getOrNull(b + 1)?.code,
+                towards = live?.stops?.after(j.from) { it.code }?.code ?: s.stations.after(j.from) { it.code }?.code,
                 coach = spot?.coach?.takeIf { it.isNotBlank() }, coachPos = spot?.pos, coachFrac = spot?.fraction(), rake = spot?.rake.orEmpty(),
                 chartNo = saved?.read?.chartType, chartAt = c?.let { chartClock(if (saved.read.chartType == 2) it.chartTwoDate else it.chartOneDate) },
                 whole = shown.count { it.whole }, part = shown.count { !it.whole },
                 berths = ChartReader.berthLines(shown, 12, store.language == "hi").lines().filter { it.isNotBlank() },
                 stops = stops, mapFrom = mapFrom, mapTo = mapTo, usualLate = usual?.avgMin,
             )
-            File(dir(ctx), "${bundle.key}.json").writeText(encode(bundle).toString())
+            com.livechart.app.data.writeAtomically(File(dir(ctx), "${bundle.key}.json"), encode(bundle).toString())
+            withContext(Dispatchers.Main) { version++ }
             bundle
         } finally {
             irctc.close()

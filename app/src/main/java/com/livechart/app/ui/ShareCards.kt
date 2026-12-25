@@ -14,6 +14,9 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
 import com.livechart.app.data.safely
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** One row of a share card: a label on the left and its value, optionally coloured. */
@@ -33,7 +36,7 @@ data class ShareCard(
     val tiles: List<CardTile> = emptyList(),
     /** Plain lines in a soft box (for example the request to the TTE in English and Hindi). */
     val note: String? = null,
-    val footer: String = "Livechart · public Indian Railways data",
+    val footer: String = Lang.t(Lang.hindiNow, "Livechart · public Indian Railways data"),
 )
 
 object ShareCards {
@@ -123,22 +126,31 @@ object ShareCards {
      * Shares the card as a PNG, with `text` as the caption (WhatsApp shows both; apps that take only text get the text).
      * Falls back to text alone if the image cannot be made.
      */
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+
     fun share(ctx: Context, card: ShareCard, text: String) {
-        val uri = safely {
-            val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-            dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000L) it.delete() }
-            val f = File(dir, "livechart-${System.currentTimeMillis()}.png")
-            f.outputStream().use { render(card).compress(Bitmap.CompressFormat.PNG, 100, it) }
-            FileProvider.getUriForFile(ctx, ctx.packageName + ".share", f)
-        }.getOrNull()
-        if (uri == null) { shareText(ctx, text); return }
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, text)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val app = ctx.applicationContext
+        scope.launch {
+            // Drawing and writing a 1080 px PNG takes a moment: done off the main thread, the bitmap freed after.
+            val uri = withContext(Dispatchers.IO) {
+                safely {
+                    val dir = File(app.cacheDir, "share").apply { mkdirs() }
+                    dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000L) it.delete() }
+                    val f = File(dir, "livechart-${System.currentTimeMillis()}.png")
+                    val bmp = render(card)
+                    try { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bmp.recycle() }
+                    FileProvider.getUriForFile(app, app.packageName + ".share", f)
+                }.getOrNull()
+            }
+            if (uri == null) { shareText(ctx, text); return@launch }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            safely { ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { shareText(ctx, text) }
         }
-        safely { ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { shareText(ctx, text) }
     }
 }
 

@@ -109,11 +109,18 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    private var lastWidgetRefresh = 0L
+
     override fun onResume() {
         super.onResume()
         nav.reload()
         // Journey widgets pick up a new search or PNR when the app is opened.
-        if (com.livechart.app.work.JourneyWidgets.any(this)) com.livechart.app.work.LiveWidget.refreshAll(this)
+        // At most every 10 minutes, so switching apps back and forth does not keep calling NTES.
+        val now = System.currentTimeMillis()
+        if (now - lastWidgetRefresh > 10 * 60_000L && com.livechart.app.work.JourneyWidgets.any(this)) {
+            lastWidgetRefresh = now
+            com.livechart.app.work.LiveWidget.refreshAll(this)
+        }
     }
 
     override fun onStart() {

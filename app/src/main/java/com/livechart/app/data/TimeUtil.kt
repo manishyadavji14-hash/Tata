@@ -23,8 +23,12 @@ object TimeUtil {
         val m = Regex("""^(\d{1,2}:\d{2})(?:\s+(\d{1,2})-([A-Za-z]{3}))?""").find(t) ?: return null
         val time = safely { LocalTime.parse(m.groupValues[1], hm) }.getOrNull() ?: return null
         if (m.groupValues[2].isEmpty()) return LocalDateTime.of(startDate, time)
-        val d = parseNtesDate("${m.groupValues[2]}-${m.groupValues[3]}-${startDate.year}") ?: return null
-        val date = if (d.isBefore(startDate.minusDays(2))) d.plusYears(1) else d
+        // NTES gives no year: take the year that puts the date nearest the run's start (within ±180 days), so a run
+        // starting 31 Dec with "01-Jan" stops goes into the next year, and one starting 1 Jan with "31-Dec" the year before.
+        val date = listOf(startDate.year - 1, startDate.year, startDate.year + 1)
+            .mapNotNull { y -> parseNtesDate("${m.groupValues[2]}-${m.groupValues[3]}-$y") }
+            .minByOrNull { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(startDate, it)) }
+            ?.takeIf { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(startDate, it)) <= 180 } ?: return null
         return LocalDateTime.of(date, time)
     }
 
@@ -40,8 +44,10 @@ object TimeUtil {
     fun delayMinutes(s: String): Int? {
         val t = s.trim()
         if (t.equals("RT", true) || t.contains("on time", true) || t.contains("no delay", true)) return 0
-        val m = Regex("""^(\d{1,2}):(\d{2})""").find(t) ?: return t.toIntOrNull()
-        return m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
+        // "+01:05", "-00:10" (early) and long delays like "125:30" are allowed.
+        val m = Regex("""^([+-])?(\d{1,3}):(\d{2})""").find(t) ?: return t.removePrefix("+").toIntOrNull()
+        val v = m.groupValues[2].toInt() * 60 + m.groupValues[3].toInt()
+        return if (m.groupValues[1] == "-") -v else v
     }
 
     fun delayText(min: Int?): String = when {

@@ -11,6 +11,10 @@ val LocalHindi = compositionLocalOf { false }
 fun t(en: String): String = Lang.t(LocalHindi.current, en)
 
 object Lang {
+    /** The language picked in Settings, for text made outside the screens (view models, the worker). */
+    @Volatile
+    var hindiNow: Boolean = false
+
     fun t(hindi: Boolean, en: String): String {
         val base = EN[en] ?: en
         return if (hindi) HI[en] ?: base else base
@@ -174,7 +178,7 @@ By using Livechart you agree that:
         "Journey options" to "यात्रा विकल्प", "Overview" to "सारांश", "Paths" to "रास्ते", "All Seats" to "सभी सीटें", "History" to "इतिहास",
         "About charts" to "चार्ट के बारे में", "not yet" to "अभी नहीं", "checked" to "जाँचा", "Could not load" to "लोड नहीं हुआ",
         "YOUR JOURNEY" to "आपकी यात्रा", "berths free the whole way" to "बर्थ पूरे रास्ते खाली", "free for part of the way" to "रास्ते के कुछ हिस्से में खाली",
-        "See" to "देखें", "journey paths" to "यात्रा रास्ते", "By class" to "श्रेणी अनुसार", "Your journey, per class. Tap one to see its seats." to "आपकी यात्रा, हर श्रेणी में। सीटें देखने के लिए टैप करें।",
+        "See" to "देखें", "journey paths" to "यात्रा रास्ते", "Your journey, per class. Tap one to see its seats." to "आपकी यात्रा, हर श्रेणी में। सीटें देखने के लिए टैप करें।",
         "your class" to "आपकी श्रेणी", "whole" to "पूरा", "part" to "आंशिक", "Free part way" to "आंशिक खाली",
         "Coach map" to "कोच नक्शा", "Berths free on your journey, by coach. Tap a coach." to "हर कोच में आपकी यात्रा के लिए खाली बर्थ। कोच पर टैप करें।",
         "Most room" to "सबसे ज़्यादा जगह", "Big number: free the whole way. +N: free part of the way. Thick green border: has whole-way berths." to "बड़ी संख्या: पूरे रास्ते खाली। +N: आंशिक खाली। मोटा हरा बॉर्डर: पूरे रास्ते वाली बर्थ है।",
@@ -230,7 +234,7 @@ By using Livechart you agree that:
         "Waiting for a GPS fix…" to "GPS सिग्नल का इंतज़ार…", "You are" to "आप", "away from this train's route, so NTES data is used." to "इस ट्रेन के रूट से दूर हैं, इसलिए NTES डेटा इस्तेमाल हो रहा है।",
         "Train position now follows your GPS." to "ट्रेन की स्थिति अब आपके GPS से चल रही है।", "Position from your phone's GPS" to "स्थिति आपके फ़ोन के GPS से",
         "You are here (GPS)" to "आप यहाँ हैं (GPS)", "At" to "पर",
-        "Route to destination" to "गंतव्य तक का रास्ता", "stops left" to "स्टॉप बाकी", "km left" to "km बाकी", "Destination" to "गंतव्य",
+        "Route to destination" to "गंतव्य तक का रास्ता", "stops left" to "स्टॉप बाकी", "km left" to "km बाकी", 
         "Tap a stop on the map for its time" to "समय देखने के लिए नक्शे पर स्टॉप टैप करें", "Passed" to "निकल चुकी",
         "Probably passed (estimated)" to "शायद निकल चुकी (अनुमान)", "Probably passed" to "शायद निकल चुकी", "Run history (past days)" to "पिछले दिनों का रन इतिहास",
         "Day before yesterday" to "परसों (बीता)", "When did the train start from" to "ट्रेन कब चली थी", "its first station" to "पहले स्टेशन", "Choose from calendar" to "कैलेंडर से चुनें",
@@ -276,7 +280,7 @@ By using Livechart you agree that:
         "Check vacant seats on these trains" to "इन ट्रेनों में खाली सीटें जाँचें", "Open live status" to "लाइव स्थिति खोलें", "Find vacant seats in this train" to "इस ट्रेन में खाली सीटें खोजें",
         "Orai to Bhopal" to "Orai to Bhopal", "Where is 12801?" to "12801 कहाँ है?",
         "Chart ready · can be checked now" to "चार्ट तैयार · अभी जाँच सकते हैं", "Chart not prepared yet" to "चार्ट अभी नहीं बना", "Chart time unknown" to "चार्ट समय अज्ञात",
-        "Already left your station" to "आपके स्टेशन से निकल चुकी", "Working out chart times…" to "चार्ट का समय निकाल रहे हैं…", "All ready" to "सभी तैयार", "None" to "कोई नहीं",
+        "Already left your station" to "आपके स्टेशन से निकल चुकी", "Working out chart times…" to "चार्ट का समय निकाल रहे हैं…", "All ready" to "सभी तैयार", 
         "Trains with a ready chart are ticked. Charts come out about 10 h before the train leaves its first station (morning trains: around 8 PM the night before)." to "जिन ट्रेनों का चार्ट तैयार है वे चुनी गई हैं। चार्ट पहले स्टेशन से छूटने के लगभग 10 घंटे पहले बनता है (सुबह की ट्रेनें: पिछली रात लगभग 8 बजे)।",
         "Reading every coach's chart" to "हर कोच का चार्ट पढ़ रहे हैं", "Checking vacancy lists" to "खाली बर्थ सूची जाँच रहे हैं", "coaches" to "कोच",
         "berths free on your stretch so far" to "आपके रास्ते पर अब तक खाली बर्थ", "Free berths on your stretch" to "आपके रास्ते पर खाली बर्थ",
@@ -285,7 +289,7 @@ By using Livechart you agree that:
         "You chose the first chart. The second chart is newer; switch to it for the latest berths." to "आपने पहला चार्ट चुना। दूसरा चार्ट नया है; ताज़ा बर्थ के लिए उसे चुनें।",
         "Charted at" to "चार्ट स्टेशन", "coach charts read" to "कोच चार्ट पढ़े", "class lists only" to "केवल श्रेणी सूची",
         "Full coach charts always show the latest chart, so only IRCTC's class lists are used for the older chart." to "पूरे कोच चार्ट हमेशा नया चार्ट दिखाते हैं, इसलिए पुराने चार्ट के लिए केवल श्रेणी सूची इस्तेमाल होती है।",
-        "Coaches" to "कोच", "All coaches" to "सभी कोच", "This is not the real coach position. Check the coach position at the station." to "यह असली कोच स्थिति नहीं है। स्टेशन पर कोच की स्थिति जाँचें।",
+        "All coaches" to "सभी कोच", "This is not the real coach position. Check the coach position at the station." to "यह असली कोच स्थिति नहीं है। स्टेशन पर कोच की स्थिति जाँचें।",
         "Vacant only" to "केवल खाली", "Free for all or part of" to "पूरे या कुछ हिस्से में खाली", "VACANT SEATS" to "खाली सीटें", "ALL SEATS" to "सभी सीटें",
         "No vacant berth on your stretch in this selection." to "इस चुनाव में आपके रास्ते पर कोई खाली बर्थ नहीं।",
         "Full coach charts did not load, so booked berths are not known. Tap Retry above." to "पूरे कोच चार्ट लोड नहीं हुए, इसलिए बुक बर्थ पता नहीं। ऊपर फिर कोशिश करें।",
@@ -294,15 +298,15 @@ By using Livechart you agree that:
         "Not on this day" to "इस दिन नहीं", "Day after" to "परसों", "Find vacant seats on these trains" to "इन ट्रेनों में खाली सीटें खोजें", "of" to "में से", "trains run on this day" to "ट्रेनें इस दिन चलती हैं",
         "Vacant berths after the chart, live trains, PNR" to "चार्ट के बाद खाली बर्थ, लाइव ट्रेन, PNR", "Train, route, station or PNR" to "ट्रेन, रास्ता, स्टेशन या PNR",
         "Find a seat for your journey" to "अपनी यात्रा के लिए सीट खोजें", "Checks every train between two stations whose chart is out" to "दो स्टेशनों के बीच हर उस ट्रेन को जाँचता है जिसका चार्ट बन चुका है",
-        "Only show trains" to "केवल ट्रेनें दिखाएँ", "One train's seats" to "एक ट्रेन की सीटें", "Check PNR" to "PNR जाँचें", "Booking and current status" to "बुकिंग और वर्तमान स्थिति",
-        "All trains with a ready chart" to "जिन ट्रेनों का चार्ट तैयार है", "Live status of" to "लाइव स्थिति", "Trains in the next 8 hours" to "अगले 8 घंटे की ट्रेनें", "Live" to "लाइव",
+        "Only show trains" to "केवल ट्रेनें दिखाएँ", "One train's seats" to "एक ट्रेन की सीटें", "Booking and current status" to "बुकिंग और वर्तमान स्थिति",
+        "All trains with a ready chart" to "जिन ट्रेनों का चार्ट तैयार है", "Live status of" to "लाइव स्थिति", "Trains in the next 8 hours" to "अगले 8 घंटे की ट्रेनें", 
         "Try: 12801 · Orai to Bhopal tomorrow · Prayagraj · a 10-digit PNR" to "आज़माएँ: 12801 · Orai to Bhopal tomorrow · Prayagraj · 10 अंकों का PNR",
         "Currently at" to "अभी यहाँ", "ETA" to "पहुँच", "covered" to "तय", "left" to "बाकी",
         "Hi! I can look up real railway data for you." to "नमस्ते! मैं आपके लिए असली रेलवे डेटा देख सकता हूँ।", "TIMETABLE" to "समय-सारणी",
         "Clear chat" to "चैट साफ़ करें", "Read aloud" to "पढ़कर सुनाएँ", "Copy" to "कॉपी", "Speak" to "बोलें", "Type or speak your question" to "सवाल लिखें या बोलें",
         "Say a route or a train number" to "रास्ता या ट्रेन नंबर बोलें", "Voice input is not available on this phone." to "इस फ़ोन पर आवाज़ से लिखना उपलब्ध नहीं।",
         "Chats and memory stay on this phone" to "चैट और याद इसी फ़ोन पर रहती है", "Chats stay on this phone; questions go to" to "चैट इसी फ़ोन पर; सवाल भेजे जाते हैं",
-        "Tomorrow?" to "कल?", "Check vacant seats" to "खाली सीटें जाँचें", "App answers" to "ऐप के जवाब", "From NTES timetable" to "NTES समय-सारणी से",
+        "Tomorrow?" to "कल?", "App answers" to "ऐप के जवाब", "From NTES timetable" to "NTES समय-सारणी से",
         "From NTES live status" to "NTES लाइव स्थिति से", "From your chart" to "आपके चार्ट से", "Kanpur to Gwalior" to "Kanpur to Gwalior", "Kanpur to Gwalior tomorrow" to "Kanpur to Gwalior kal",
         // Find trains
         "+{0} min late" to "+{0} मिनट लेट",
@@ -869,5 +873,34 @@ By using Livechart you agree that:
         "Save a trip offline: seats, coach position, timetable, platforms, station maps and PNR in one card" to "यात्रा ऑफ़लाइन सहेजें: सीटें, कोच की जगह, समय सारणी, प्लेटफ़ॉर्म, स्टेशन नक्शे और PNR एक कार्ड में",
         "Station map marks where your coach stops and the nearest stairs, bridge or gate" to "स्टेशन नक्शे पर आपका कोच कहाँ रुकेगा और सबसे पास की सीढ़ी, ब्रिज या गेट",
         "New widgets: next journey and chart countdown; shares are now image cards" to "नए विजेट: अगली यात्रा और चार्ट उलटी गिनती; शेयर अब चित्र कार्ड में",
+        // 4.12
+        "Allow" to "अनुमति दें",
+        "Allow exact time" to "सही समय की अनुमति दें",
+        "Android needs your permission for a full-screen alarm. Without it you only get a notification, which is easy to sleep through." to "पूरी स्क्रीन वाले अलार्म के लिए Android को आपकी अनुमति चाहिए। इसके बिना केवल सूचना आती है, जिसमें नींद नहीं खुलती।",
+        "Approaching {0}" to "{0} के पास पहुँच रही",
+        "Average speed counts only the time the train was moving." to "औसत गति में केवल वह समय गिना जाता है जब ट्रेन चल रही थी।",
+        "Departed {0}" to "{0} से छूटी",
+        "Distance" to "दूरी",
+        "Last 3 minutes" to "पिछले 3 मिनट",
+        "Let the alarm wake you on the lock screen" to "अलार्म को लॉक स्क्रीन पर जगाने दें",
+        "Livechart · public Indian Railways data" to "Livechart · भारतीय रेल का सार्वजनिक डेटा",
+        "Moving" to "चलती रही",
+        "No GPS signal right now (tunnel or deep in the coach). Showing the last speed." to "अभी GPS सिग्नल नहीं है (सुरंग या कोच के बीच में)। पिछली गति दिख रही है।",
+        "Reached {0}" to "{0} पहुँच गई",
+        "This phone's secure storage is not working, so the key is not saved. It works until you close the app." to "इस फ़ोन का सुरक्षित भंडार काम नहीं कर रहा, इसलिए की सहेजी नहीं गई। ऐप बंद करने तक यह काम करेगी।",
+        "Train speed from your phone's GPS" to "आपके फ़ोन के GPS से ट्रेन की गति",
+        "Turn on Alarms & reminders for Livechart, or the reminder may come a few minutes late." to "Livechart के लिए 'अलार्म और रिमाइंडर' चालू करें, नहीं तो रिमाइंडर कुछ मिनट देर से आ सकता है।",
+        "Usually" to "आमतौर पर",
+        "Yet to start from {0}" to "{0} से अभी नहीं चली",
+        "weak, move nearer a window" to "कमज़ोर, खिड़की के पास जाएँ",
+        "{0} at {1}" to "{1} पर {0}",
+        "{0} km to {1}" to "{1} तक {0} किमी",
+        "{0} km/h" to "{0} किमी/घंटा",
+        "{0} min ago" to "{0} मिनट पहले",
+        "{0} vacant berths on my journey" to "मेरी यात्रा पर {0} खाली बर्थ",
+        "Arrived at {0}" to "{0} पहुँची",
+        "Probably at {0}" to "शायद {0} पर",
+        "Safer and steadier: key and model checks, exact Tatkal times, alarm fixes, correct dates around New Year, many smaller fixes" to "ज़्यादा सुरक्षित और भरोसेमंद: की और मॉडल की जाँच, तत्काल का सही समय, अलार्म सुधार, नए साल के आसपास सही तारीखें, कई छोटे सुधार",
+        "New speedometer: dial, 3-minute graph, moving time, screen stays on" to "नया स्पीडोमीटर: डायल, 3 मिनट का ग्राफ़, चलने का समय, स्क्रीन चालू रहती है",
     )
 }

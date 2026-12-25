@@ -220,7 +220,10 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
                     // How
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         SegmentedButton(selected = mode == "time", onClick = { mode = "time" }, shape = SegmentedButtonDefaults.itemShape(0, 3), icon = { Icon(Icons.Default.Schedule, null, Modifier.size(16.dp)) }) { Text(t("By time")) }
-                        SegmentedButton(selected = mode == "prev", onClick = { mode = "prev" }, shape = SegmentedButtonDefaults.itemShape(1, 3), icon = { Icon(Icons.Default.Train, null, Modifier.size(16.dp)) }) { Text(t("Prev. halt"), maxLines = 1) }
+                        // No halt before the train's first station: "Prev. halt" makes no sense there.
+                        val hasPrev = station == null || form.stops.indexOfFirst { it.code == station?.code } > 0
+                        LaunchedEffect(hasPrev) { if (!hasPrev && mode == "prev") mode = "time" }
+                        SegmentedButton(selected = mode == "prev", onClick = { mode = "prev" }, enabled = hasPrev, shape = SegmentedButtonDefaults.itemShape(1, 3), icon = { Icon(Icons.Default.Train, null, Modifier.size(16.dp)) }) { Text(t("Prev. halt"), maxLines = 1) }
                         SegmentedButton(selected = mode == "gps", onClick = { mode = "gps" }, shape = SegmentedButtonDefaults.itemShape(2, 3), icon = { Icon(Icons.Default.MyLocation, null, Modifier.size(16.dp)) }) { Text(t("By GPS")) }
                     }
                     Text(
@@ -303,6 +306,7 @@ fun AlarmsScreen(nav: MainViewModel, chart: AppViewModel) {
             }
 
             // Phone settings that make alarms reliable
+            item { FullScreenPrompt() }
             item { AlarmHealth() }
         }
     }
@@ -480,3 +484,29 @@ private fun StopPickerDialog(stops: List<LiveStop>, passedIdx: Int, onPick: (Liv
 }
 
 fun String.toTitleCase(): String = com.livechart.app.data.StationDb.titleCase(this)
+
+
+/** Android 14+: without this permission the alarm cannot take over the lock screen; it then only shows a notification. */
+@Composable
+private fun FullScreenPrompt() {
+    if (android.os.Build.VERSION.SDK_INT < 34) return
+    val ctx = LocalContext.current
+    var allowed by remember { mutableStateOf(true) }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allowed = ctx.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    if (allowed) return
+    SectionCard {
+        Text(t("Let the alarm wake you on the lock screen"), fontWeight = FontWeight.Bold)
+        Text(t("Android needs your permission for a full-screen alarm. Without it you only get a notification, which is easy to sleep through."),
+            style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = {
+            safely { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:" + ctx.packageName))) }
+        }) { Text(t("Allow"), fontWeight = FontWeight.Bold) }
+    }
+}

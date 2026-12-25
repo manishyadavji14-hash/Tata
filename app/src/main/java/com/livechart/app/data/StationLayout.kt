@@ -105,12 +105,18 @@ object StationLayouts {
                         .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
                 }.getOrNull()
                 if (out != null && out.trimStart().startsWith("{")) break
+                out = null
             }
             out
         } ?: return if (f.exists()) safely { parse(code, JSONObject(f.readText()), f.lastModified()) }.getOrNull()
         else throw IrctcException("Could not reach the map server. Check your internet connection.")
-        withContext(Dispatchers.IO) { safely { f.writeText(body) } }
-        return parse(code, JSONObject(body), System.currentTimeMillis())
+        // Parsed (off the main thread) before it is kept: an error page or cut-off reply never replaces a good copy.
+        val parsed = withContext(Dispatchers.Default) {
+            safely { JSONObject(body).takeIf { it.has("elements") }?.let { parse(code, it, System.currentTimeMillis()) } }.getOrNull()
+        } ?: return if (f.exists()) safely { parse(code, JSONObject(withContext(Dispatchers.IO) { f.readText() }), f.lastModified()) }.getOrNull()
+        else throw IrctcException("The map server sent an unreadable reply. Try again in a minute.")
+        withContext(Dispatchers.IO) { safely { writeAtomically(f, body) } }
+        return parsed
     }
 
     internal fun parse(code: String, o: JSONObject, at: Long): StationLayout {
@@ -226,8 +232,11 @@ object StationLayouts {
         }
         l.pois.filter { it.kind == "lift" }.forEach { x -> val d = metres(x.point, p); if (d <= max) out += Triple(PathKind.Lift, x.name, d.toInt() to x.point) }
         l.gates.forEach { g -> val d = metres(g.point, p); if (d <= max) out += Triple(null, g.name.ifEmpty { if (g.kind == "exit") "Exit" else "Entrance" }, d.toInt() to g.point) }
-        // One of each kind, the nearest.
-        return out.sortedBy { it.third.first }.distinctBy { it.first }.take(4)
+        // The nearest of each kind of way (bridge, subway, stairs, lift), plus the two nearest gates.
+        val sorted = out.sortedBy { it.third.first }
+        val ways = sorted.filter { it.first != null }.distinctBy { it.first }
+        val gates = sorted.filter { it.first == null }.take(2)
+        return (ways + gates).sortedBy { it.third.first }.take(5)
     }
 
     /** The platform serving number `no` ("5" finds "PF 4/5"). */

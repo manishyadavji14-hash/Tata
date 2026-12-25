@@ -98,9 +98,13 @@ object ChartEngine {
         var p = LoadProgress(step = 1, percent = 8, message = "Fetching train composition")
         progress(p)
         val lock = Any()
-        fun emit(next: LoadProgress) { synchronized(lock) { p = next.copy(updatedAt = System.currentTimeMillis()) }; progress(p) }
-        client.onRetry = { n, _ -> emit(p.copy(retry = "IRCTC is slow to respond. Retrying ($n of 3)…")) }
-        try {
+        // Every change is made from the latest state inside the lock, so updates from coaches read at the same time
+        // are never lost (each used to copy its own older state).
+        fun emit(change: (LoadProgress) -> LoadProgress) {
+            val snap = synchronized(lock) { p = change(p).copy(updatedAt = System.currentTimeMillis()); p }
+            progress(snap)
+        }
+        return kotlinx.coroutines.withContext(IrctcClient.Retries { n, _ -> emit { it.copy(retry = "IRCTC is slow to respond. Retrying ($n of 3)…") } }) {
             val comp = known ?: client.composition(trainNo, date.toString(), boardCode)
             val latest = if (comp.chartTwoDate != null) 2 else 1
             val chartType = when (chartChoice) { 1 -> 1; 2 -> 2; else -> latest }
@@ -118,8 +122,8 @@ object ChartEngine {
             }
 
             // 1) Class vacancy lists: one call per class, a quick first answer.
-            emit(p.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, coaches = counts.toList(), classes = coaches.associate { it.name to it.cls },
-                message = "Checking vacancy lists" + if (chartType == 2) " (second chart)" else " (first chart)"))
+            emit { it.copy(step = 2, percent = 12, retry = null, classesTotal = classes.size, coaches = counts.toList(), classes = coaches.associate { it.name to it.cls },
+                message = "Checking vacancy lists" + if (chartType == 2) " (second chart)" else " (first chart)") }
             val gate = Semaphore(4)
             val failedClasses = ArrayList<String>()
             val listFree = HashMap<String, Int>() // coach -> berths free on the stretch, from the lists
@@ -150,9 +154,8 @@ object ChartEngine {
                                 // A class whose list failed stays "not known" until its coach charts are read.
                                 if (!failed) comp.coaches.filter { it.cls == cls && it.name in counts }.forEach { c -> if (counts[c.name] == null) counts[c.name] = listFree[c.name] ?: 0 }
                             }
-                            val done = p.classesDone + 1
-                            emit(p.copy(classesDone = done, percent = 12 + 18 * done / classes.size.coerceAtLeast(1), coaches = counts.toList(),
-                                vacantSoFar = listFree.values.sum(), retry = null))
+                            emit { it.copy(classesDone = it.classesDone + 1, percent = 12 + 18 * (it.classesDone + 1) / classes.size.coerceAtLeast(1), coaches = counts.toList(),
+                                vacantSoFar = listFree.values.sum(), retry = null) }
                             r
                         }
                     }
@@ -168,14 +171,14 @@ object ChartEngine {
             val inFlight = LinkedHashSet<String>()
             fun soFar() = counts.keys.sumOf { c -> chartFree[c] ?: listFree[c] ?: 0 }
             if (useCoach && coaches.isNotEmpty()) {
-                emit(p.copy(step = 3, percent = 30, message = "Reading the chart · coach 0 of ${coaches.size}"))
+                emit { it.copy(step = 3, percent = 30, message = "Reading the chart · coach 0 of ${coaches.size}") }
                 coroutineScope {
                     coaches.map { c ->
                         async {
                             gate.withPermit {
                                 val key = "${c.cls}|${c.name}"
                                 synchronized(lock) { inFlight += c.name }
-                                emit(p.copy(inFlight = inFlight.toSet(), message = "Reading coach ${c.name} · ${p.coachesDone} of ${coaches.size} done"))
+                                emit { it.copy(inFlight = inFlight.toSet(), message = "Reading coach ${c.name} · ${it.coachesDone} of ${coaches.size} done") }
                                 val list = withTimeoutOrNull(PER_CALL_MS) {
                                     try { client.coachLayout(trainNo, boardCode, comp, c.name, c.cls) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.rethrowIfCancelled(); null }
                                 }
@@ -195,10 +198,9 @@ object ChartEngine {
                                     }
                                     snapshot = ChartRead(comp, chartType, freeRows(charts) + listRows, failedClasses.sorted(), HashMap(charts), failedCoaches.sorted(), useCoach, partial = true)
                                 }
-                                val done = p.coachesDone + 1
-                                emit(p.copy(coachesDone = done, percent = 30 + 60 * done / coaches.size.coerceAtLeast(1), coaches = counts.toList(),
+                                emit { it.copy(coachesDone = it.coachesDone + 1, percent = 30 + 60 * (it.coachesDone + 1) / coaches.size.coerceAtLeast(1), coaches = counts.toList(),
                                     vacantSoFar = soFar(), retry = null, read = readSet.toSet(), inFlight = inFlight.toSet(),
-                                    message = "Reading the chart · coach $done of ${coaches.size}"))
+                                    message = "Reading the chart · coach ${it.coachesDone + 1} of ${coaches.size}") }
                                 onPartial?.invoke(snapshot)
                             }
                         }
@@ -208,9 +210,7 @@ object ChartEngine {
 
             // A class counts as failed only if neither source could read it.
             val reallyFailed = failedClasses.filter { cls -> comp.coaches.filter { it.cls == cls }.all { "${it.cls}|${it.name}" in failedCoaches || !useCoach } }
-            return ChartRead(comp, chartType, freeRows(charts) + listRows, reallyFailed.sorted(), charts, failedCoaches.sorted(), useCoach)
-        } finally {
-            client.onRetry = null
+            ChartRead(comp, chartType, freeRows(charts) + listRows, reallyFailed.sorted(), charts, failedCoaches.sorted(), useCoach)
         }
     }
 

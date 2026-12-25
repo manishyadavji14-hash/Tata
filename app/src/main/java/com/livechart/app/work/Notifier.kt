@@ -32,8 +32,9 @@ object Notifier {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** `extras` are passed to MainActivity so a tap opens the right screen. */
-    fun show(ctx: Context, id: Int, channel: String, title: String, text: String, extras: Map<String, String>) {
-        if (!canNotify(ctx)) return
+    /** Returns true when the notification was posted (false without the permission). */
+    fun show(ctx: Context, id: Int, channel: String, title: String, text: String, extras: Map<String, String>): Boolean {
+        if (!canNotify(ctx)) return false
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             extras.forEach { (k, v) -> putExtra(k, v) }
@@ -48,9 +49,11 @@ object Notifier {
             .setAutoCancel(true)
             .setPriority(if (channel == CHANNEL_ALARM) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(ctx).notify(id, n)
+            true
         } catch (_: SecurityException) {
+            false
         }
     }
 

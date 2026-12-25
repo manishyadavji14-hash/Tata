@@ -121,7 +121,8 @@ class RecentLiveViewModel : ViewModel() {
 }
 
 /** Headline, delay, platform and next station of a live status, for cards. */
-internal fun liveSummary(s: com.livechart.app.data.LiveStatus): RecentLive? {
+internal fun liveSummary(s: com.livechart.app.data.LiveStatus, hi: Boolean = Lang.hindiNow): RecentLive? {
+    fun tr(x: String, arg: String) = Lang.t(hi, x).withArgs(arg)
     run {
         if (s.stops.isEmpty()) return null
         val e = LivePosition.estimate(s)
@@ -132,11 +133,11 @@ internal fun liveSummary(s: com.livechart.app.data.LiveStatus): RecentLive? {
         val next = p?.nextIdx?.let { s.stops.getOrNull(it) }
         val here = p?.let { s.stops.getOrNull(it.anchorIdx) }
         val headline = when {
-            s.reachedDestination -> "Reached ${nm(s.stops.last().code, s.stops.last().name)}"
-            p == null || p.notStarted -> "Yet to start from ${nm(s.stops.first().code, s.stops.first().name)}"
-            p.atStation && here != null -> (if (p.estimated) "Probably at " else "Arrived at ") + nm(here.code, here.name)
-            next != null && (e.kmToNextNow ?: 99) <= 5 -> "Approaching ${nm(next.code, next.name)}"
-            else -> "Departed " + nm(s.lastStation.ifEmpty { here?.code.orEmpty() }, s.lastStationName.ifEmpty { here?.name.orEmpty() })
+            s.reachedDestination -> tr("Reached {0}", nm(s.stops.last().code, s.stops.last().name))
+            p == null || p.notStarted -> tr("Yet to start from {0}", nm(s.stops.first().code, s.stops.first().name))
+            p.atStation && here != null -> tr(if (p.estimated) "Probably at {0}" else "Arrived at {0}", nm(here.code, here.name))
+            next != null && (e.kmToNextNow ?: 99) <= 5 -> tr("Approaching {0}", nm(next.code, next.name))
+            else -> tr("Departed {0}", nm(s.lastStation.ifEmpty { here?.code.orEmpty() }, s.lastStationName.ifEmpty { here?.name.orEmpty() }))
         }
         val pf = (if (p?.atStation == true) here else next)?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }.orEmpty()
         return RecentLive(

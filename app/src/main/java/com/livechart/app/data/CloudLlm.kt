@@ -33,28 +33,52 @@ object CloudLlm {
         val ready get() = key.isNotBlank() && baseUrl.startsWith("https://") && model.isNotBlank()
     }
 
-    private fun prefs(ctx: Context) = safely {
-        EncryptedSharedPreferences.create(
-            ctx, "cloud_ai",
-            MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }.getOrElse { ctx.getSharedPreferences("cloud_ai_plain", Context.MODE_PRIVATE) }
+    /**
+     * Encrypted storage for the key, or null when the phone's keystore does not work. The key is then never stored
+     * (it used to fall back to a plain file). A key left in that old plain file is moved into encrypted storage once
+     * that works, and the plain copy is wiped.
+     */
+    private fun prefs(ctx: Context): android.content.SharedPreferences? {
+        val enc = safely {
+            EncryptedSharedPreferences.create(
+                ctx, "cloud_ai",
+                MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        }.getOrNull()
+        val plain = ctx.getSharedPreferences("cloud_ai_plain", Context.MODE_PRIVATE)
+        if (plain.all.isNotEmpty()) {
+            if (enc != null) {
+                val e = enc.edit()
+                plain.all.forEach { (k, v) -> if (v is String) e.putString(k, v) }
+                e.commit()
+            }
+            // Never keep a key in plain text, even if it cannot be moved.
+            plain.edit().clear().commit()
+        }
+        return enc
+    }
+
+    /** False when this phone cannot store the key encrypted; the key box then explains why it cannot be saved. */
+    fun secureStorage(ctx: Context): Boolean = prefs(ctx) != null
 
     fun load(ctx: Context): Config {
-        val p = prefs(ctx)
+        val p = prefs(ctx) ?: return Config(PROVIDERS[0].name, PROVIDERS[0].baseUrl, PROVIDERS[0].model, "")
         val prov = p.getString("provider", PROVIDERS[0].name)!!
         val d = PROVIDERS.firstOrNull { it.name == prov } ?: PROVIDERS[0]
         return Config(prov, p.getString("baseUrl", d.baseUrl)!!, p.getString("model", d.model)!!, p.getString("key", "")!!)
     }
 
-    fun save(ctx: Context, c: Config) {
-        prefs(ctx).edit().putString("provider", c.provider).putString("baseUrl", c.baseUrl.trimEnd('/')).putString("model", c.model.trim())
+    /** Returns false when the key could not be stored securely (it is then used for this session only). */
+    fun save(ctx: Context, c: Config): Boolean {
+        val p = prefs(ctx) ?: return false
+        p.edit().putString("provider", c.provider).putString("baseUrl", c.baseUrl.trimEnd('/')).putString("model", c.model.trim())
             .putString("key", c.key.trim()).apply()
+        return true
     }
 
-    fun clearKey(ctx: Context) = prefs(ctx).edit().remove("key").apply()
+    fun clearKey(ctx: Context) { prefs(ctx)?.edit()?.remove("key")?.apply() }
 
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 

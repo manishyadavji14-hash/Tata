@@ -41,7 +41,9 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
          */
         fun schedule(ctx: Context, changed: Boolean = false) {
             val minutes = if (LocalStore(ctx).bgMode == "saver") 60L else 15L
-            val req = PeriodicWorkRequestBuilder<BackgroundWorker>(minutes, TimeUnit.MINUTES).build()
+            // Every check needs the internet; without it Android waits for a connection instead of running for nothing.
+            val req = PeriodicWorkRequestBuilder<BackgroundWorker>(minutes, TimeUnit.MINUTES)
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(NAME, if (changed) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP, req)
         }
 
@@ -89,9 +91,14 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val store = LocalStore(applicationContext)
         if (LiveWidget.ids(applicationContext).isNotEmpty() || JourneyWidgets.any(applicationContext)) LiveWidget.refreshAll(applicationContext)
-        if (!store.notifications) return Result.success()
+        // Without notification permission nothing can be told, so nothing is marked as told either.
+        if (!store.notifications || !Notifier.canNotify(applicationContext)) {
+            if (LiveWidget.ids(applicationContext).isNotEmpty() || JourneyWidgets.any(applicationContext)) LiveWidget.refreshAll(applicationContext)
+            return Result.success()
+        }
         if (store.bgMode == "journeys" && !somethingSoon(store)) return Result.success()
         val hi = store.language == "hi"
+        com.livechart.app.ui.Lang.hindiNow = hi
         fun t(s: String) = Lang.t(hi, s)
         val now = System.currentTimeMillis()
 
@@ -123,12 +130,12 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                     head + ChartReader.summary(shown, hi) + (if (shown.isNotEmpty()) "\n" + ChartReader.berthLines(shown, 3, hi) else "") +
                         "\n" + t("Tap to see the seats.")
                 }
-                Notifier.show(
+                val shown = Notifier.show(
                     applicationContext, j.key.hashCode(), Notifier.CHANNEL_ALERTS,
                     t("Chart prepared") + ": ${j.trainNo} ${j.from} → ${j.to}", text,
                     mapOf("open" to "chart", "trainNo" to j.trainNo, "from" to j.from, "to" to j.to, "date" to j.date),
                 )
-                j.copy(alerted = true)
+                if (shown) j.copy(alerted = true) else j
             }
             // Reading charts takes a while: mark only these journeys, so changes made in the app meanwhile are kept.
             val done = updated.filter { it.alerted }.map { it.key }.toSet()
@@ -168,13 +175,13 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 val flag = "reminded:${j.key}"
                 val prefs = applicationContext.getSharedPreferences("livechart_store", Context.MODE_PRIVATE)
                 if (left in 0..75 && !prefs.getBoolean(flag, false)) {
-                    prefs.edit().putBoolean(flag, true).apply()
-                    Notifier.show(
+                    val shown = Notifier.show(
                         applicationContext, flag.hashCode(), Notifier.CHANNEL_ALERTS,
                         t("Journey reminder") + ": ${j.trainNo}",
                         "${j.trainName} ${t("leaves")} ${j.from} ${t("at")} ${j.departure} ($left ${t("min")})",
                         mapOf("open" to "live", "trainNo" to j.trainNo),
                     )
+                    if (shown) prefs.edit().putBoolean(flag, true).apply()
                 }
                 j
             }
@@ -217,12 +224,11 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 t("{0} berths freed, {1} taken since chart 1").withArgs("${diff.first.size}", "${diff.second.size}") + " · " + ChartReader.summary(newHits, hi) +
                     (if (diff.first.isNotEmpty()) "\n" + t("Newly free") + ":\n" + ChartReader.berthLines(diff.first, 4, hi) else "")
             } else ChartReader.summary(newHits, hi) + (if (newHits.isNotEmpty()) "\n" + ChartReader.berthLines(newHits, 3, hi) else "")
-            Notifier.show(
+            if (Notifier.show(
                 applicationContext, ("c2" + j.key).hashCode(), Notifier.CHANNEL_ALERTS,
                 t("Chart 2 prepared") + ": ${j.trainNo} ${j.from} → ${j.to}", text + "\n" + t("Tap to see the seats."),
                 mapOf("open" to "chart", "trainNo" to j.trainNo, "from" to j.from, "to" to j.to, "date" to j.date),
-            )
-            told += j.key
+            )) told += j.key
         }
         if (told.isNotEmpty()) store.saveJourneys(store.journeys().map { if (it.key in told) it.copy(chart2 = true) else it })
     }
@@ -257,12 +263,14 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val keys = match.map { "${it.cls}|${it.coach}|${it.no}" }
             val fresh = match.filter { "${it.cls}|${it.coach}|${it.no}" !in w.reported }
             if (fresh.isNotEmpty()) {
-                Notifier.show(
+                val shown = Notifier.show(
                     applicationContext, ("watch" + w.id).hashCode(), Notifier.CHANNEL_ALERTS,
                     t("Seat watch") + ": " + t("{0} new berths free").withArgs("${fresh.size}") + " · ${w.trainNo} ${w.from} → ${w.to}",
                     ChartReader.berthLines(fresh, 5, hi) + "\n" + t("Tap to see the seats."),
                     mapOf("open" to "chart", "trainNo" to w.trainNo, "from" to w.from, "to" to w.to, "date" to w.date),
                 )
+                // Not shown: try again next run (same chart, so the berths are still new then).
+                if (!shown) continue
             }
             store.updateWatch(w.id) {
                 it.copy(reported = it.reported + keys, chartKey = key, found = match.size, checkedAt = System.currentTimeMillis(), note = "")
@@ -296,12 +304,11 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val free = out?.saved?.let { out.hits.filter { h -> h.cls == cls } }
             val text = t("Last status: {0}. Tap to check your PNR again.").withArgs(tr.lastStatus) +
                 (free?.let { "\n" + t("{0} berths free in {1} on your stretch ({2} the whole way).").withArgs("${it.size}", cls, "${it.count { h -> h.whole }}") } ?: "")
-            Notifier.show(
+            if (Notifier.show(
                 applicationContext, ("pnr" + tr.pnr).hashCode(), Notifier.CHANNEL_ALERTS,
                 t("Chart is out, check your PNR") + " · ${tr.pnr}", text,
                 mapOf("open" to "pnr", "pnr" to tr.pnr, "trainNo" to tr.trainNo),
-            )
-            store.setFlag(flag)
+            )) store.setFlag(flag)
         }
     }
 
@@ -310,9 +317,8 @@ class BackgroundWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val prefs = applicationContext.getSharedPreferences("train_alerts", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("lastDaily", 0L) < 6 * 3600_000L) return
-        prefs.edit().putLong("lastDaily", now).apply()
-
-        safely { irctc.trainList(force = true) }
+        // Counted as done only when the train list came; a failed download is tried again next run.
+        if (safely { irctc.trainList(force = true) }.isSuccess) prefs.edit().putLong("lastDaily", now).apply()
         val fresh = irctc.lastNewSpecials
         if (fresh.isNotEmpty()) {
             Notifier.show(

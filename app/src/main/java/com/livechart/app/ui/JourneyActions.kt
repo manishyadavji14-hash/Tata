@@ -101,6 +101,13 @@ private fun TatkalDialog(j: JourneyRef, onDismiss: () -> Unit) {
                     else -> Text(t("Tatkal opens {0} (the day before the train leaves its first station). You get a reminder 5 minutes before, so you can log in to IRCTC in time.").withArgs(opens.format(f)))
                 }
                 Text(t("Tapping the reminder opens the IRCTC website."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Android 12+: an exact time needs "Alarms & reminders"; without it Android may ring a few minutes late.
+                if (android.os.Build.VERSION.SDK_INT >= 31 && !ctx.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
+                    Text(t("Turn on Alarms & reminders for Livechart, or the reminder may come a few minutes late."), style = MaterialTheme.typography.labelSmall, color = Brand.amber)
+                    TextButton(onClick = {
+                        safely { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName))) }
+                    }) { Text(t("Allow exact time"), fontWeight = FontWeight.Bold) }
+                }
             }
         },
         confirmButton = {

@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Exact Tatkal reminders on Android 12+ (the user can turn it off; the reminder is then set inexact). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
@@ -86,6 +88,11 @@
 
         <receiver
             android:name=".work.TatkalReceiver"
+            android:exported="false" />
+
+        <!-- Widget refresh button and alarm snooze: only the app itself can send these. -->
+        <receiver
+            android:name=".work.WidgetRefreshReceiver"
             android:exported="false" />
 
         <service

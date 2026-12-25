@@ -35,6 +35,9 @@ data class Schedule(
     }
 }
 
+/** The stop after the one with `code`, or null when `code` is not on the list (never the first stop by mistake). */
+fun <T> List<T>.after(code: String, codeOf: (T) -> String): T? = indexOfFirst { codeOf(it) == code }.takeIf { it >= 0 }?.let { getOrNull(it + 1) }
+
 data class Coach(
     val name: String,
     val cls: String,

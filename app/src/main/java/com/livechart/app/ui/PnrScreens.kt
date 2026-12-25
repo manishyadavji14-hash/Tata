@@ -171,11 +171,7 @@ private fun PnrResultCard(r: PnrStatus, nav: MainViewModel, chart: AppViewModel,
                     Text(p.booking, Modifier.weight(1f))
                     Text(
                         p.current, Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
-                        color = when {
-                            p.current.startsWith("CNF") || p.current.contains("/") -> VacantGreen
-                            p.current.contains("RAC") -> Color(0xFFB07800)
-                            else -> LateRed
-                        },
+                        color = pnrColor(p.current),
                     )
                 }
             }
@@ -359,5 +355,17 @@ private fun StillWaitingCard(r: PnrStatus, onSeats: () -> Unit) {
                 Text(t("Show vacant seats in {0}").withArgs(cls), fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+
+/** Green only for a confirmed berth (CNF, or a coach/berth such as "B2/17"); RAC amber; waitlist and others red. */
+internal fun pnrColor(status: String): Color {
+    val u = status.uppercase()
+    return when {
+        com.livechart.app.work.BackgroundWorker.waiting(u) && "RAC" in u -> Color(0xFFB07800)
+        com.livechart.app.work.BackgroundWorker.waiting(u) -> LateRed
+        u.startsWith("CNF") || Regex("""^[A-Z]{1,3}\d{1,2}/\d+""").containsMatchIn(u) -> VacantGreen
+        else -> LateRed
     }
 }

@@ -47,7 +47,9 @@ class LiveWidget : AppWidgetProvider() {
         }
 
         fun refreshAll(ctx: Context) {
-            WorkManager.getInstance(ctx).enqueueUniqueWork("widget-refresh", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<WidgetWorker>().build())
+            val req = OneTimeWorkRequestBuilder<WidgetWorker>()
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()).build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("widget-refresh", ExistingWorkPolicy.REPLACE, req)
         }
 
         /** Renders a status the app already has (no network). */
@@ -64,7 +66,7 @@ class LiveWidget : AppWidgetProvider() {
                 if (no != null) { putExtra("open", "live"); putExtra("trainNo", no); s?.startDate?.let { putExtra("date", it) } }
             }
             v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(ctx, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            v.setOnClickPendingIntent(R.id.w_refresh, PendingIntent.getBroadcast(ctx, id, Intent(ctx, LiveWidget::class.java).setAction(ACTION_REFRESH), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            v.setOnClickPendingIntent(R.id.w_refresh, PendingIntent.getBroadcast(ctx, id, Intent(ctx, WidgetRefreshReceiver::class.java).setAction(ACTION_REFRESH), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             v.setTextViewText(R.id.w_no, no ?: "—")
             if (s == null) {
                 v.setTextViewText(R.id.w_name, "Livechart")
@@ -113,10 +115,6 @@ class LiveWidget : AppWidgetProvider() {
         refreshAll(ctx)
     }
 
-    override fun onReceive(ctx: Context, intent: Intent) {
-        super.onReceive(ctx, intent)
-        if (intent.action == ACTION_REFRESH) refreshAll(ctx)
-    }
 
     override fun onDeleted(ctx: Context, ids: IntArray) {
         val e = prefs(ctx).edit()
@@ -147,5 +145,13 @@ class WidgetWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         // The next-journey and chart widgets.
         JourneyWidgets.refresh(ctx, ntes)
         return Result.success()
+    }
+}
+
+
+/** The widget's refresh button (not exported, so other apps cannot trigger refreshes). */
+class WidgetRefreshReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action == LiveWidget.ACTION_REFRESH) LiveWidget.refreshAll(ctx)
     }
 }

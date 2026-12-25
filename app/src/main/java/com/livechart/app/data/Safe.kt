@@ -19,3 +19,23 @@ inline fun <R> safely(block: () -> R): Result<R> = try {
 fun Throwable.rethrowIfCancelled() {
     if (this is CancellationException && this !is TimeoutCancellationException) throw this
 }
+
+/**
+ * Writes a file so a reader never sees half of it: a unique temporary file in the same folder, then one atomic
+ * rename over the old file. Two writers of the same file can no longer clash on a shared ".tmp" name.
+ */
+fun writeAtomically(target: java.io.File, text: String) {
+    val dir = target.parentFile ?: throw java.io.IOException("No folder for ${target.name}")
+    dir.mkdirs()
+    val tmp = java.io.File.createTempFile(target.name + ".", ".tmp", dir)
+    try {
+        tmp.writeText(text)
+        try {
+            java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        if (tmp.exists()) tmp.delete()
+    }
+}

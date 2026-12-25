@@ -1,5 +1,6 @@
 package com.livechart.app.ui
 
+import com.livechart.app.data.after
 import com.livechart.app.data.rethrowIfCancelled
 import com.livechart.app.data.safely
 import android.app.Application
@@ -181,7 +182,7 @@ class NextJourneyViewModel(app: Application) : AndroidViewModel(app) {
                             val comp = com.livechart.app.data.Composition(trip.trainNo, trip.trainName, "", "", "", "", null, null, null, emptyList())
                             coachSpot(comp, coach, trip.cls.orEmpty(), trip.from, stop)
                         } else null
-                        val towards = st.stops.getOrNull(st.stops.indexOfFirst { it.code == trip.from } + 1)?.code
+                        val towards = st.stops.after(trip.from) { it.code }?.code
                         x = x.copy(live = liveSummary(st), stop = stop, coach = spot, savedAt = st.savedAt, towards = towards)
                     }
                 }
@@ -290,7 +291,7 @@ fun NextJourneyCard(nav: MainViewModel, chart: AppViewModel) {
                 }
                 val hi = LocalHindi.current
                 JourneyActions(nav, JourneyRef(trip.trainNo, trip.trainName, trip.from, trip.to, trip.date, trip.srcDate, trip.cls, hasTicket = trip.pnr != null),
-                    platform = x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }, card = { journeyCard(x) }, coach = x.coach, towards = x.towards) {
+                    platform = x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }, card = { journeyCard(x, hi) }, coach = x.coach, towards = x.towards) {
                     shareJourneyText(x, hi)
                 }
             }
@@ -344,22 +345,23 @@ internal fun shareJourneyText(x: NextInfo, hi: Boolean): String {
 
 
 /** Share card for the next journey: when it leaves, where the train is, platform, coach, seats and PNR. */
-internal fun journeyCard(x: NextInfo): ShareCard {
+internal fun journeyCard(x: NextInfo, hi: Boolean): ShareCard {
+    fun t(s: String) = Lang.t(hi, s)
     val trip = x.trip
     val tf = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.ENGLISH)
     val d = x.live?.delayMin
     return ShareCard(
         title = "${trip.trainNo} · ${StationDb_title(trip.trainName)}",
-        subtitle = "${trip.from} → ${trip.to}" + (trip.leaves?.let { " · leaves " + it.format(tf) } ?: ""),
-        badge = x.live?.let { (if (!it.running) "Not started" else if (d == null || d <= 5) "On time" else "$d min late") to delayArgb(d) },
-        headline = x.live?.headline ?: "My journey",
+        subtitle = "${trip.from} → ${trip.to}" + (trip.leaves?.let { " · " + t("leaves") + " " + it.format(tf) } ?: ""),
+        badge = x.live?.let { (if (!it.running) t("Not started") else if (d == null || d <= 5) t("On time") else t("{0} min late").withArgs("$d")) to delayArgb(d) },
+        headline = x.live?.headline ?: t("My next journey"),
         rows = listOfNotNull(
-            x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { CardRow("Platform", "$it at ${trip.from}") },
-            x.coach?.let { c -> CardRow("Coach", c.coach + (c.pos?.let { " · ${ordinal(it)} from the engine" } ?: "")) },
-            trip.cls?.takeIf { it.isNotBlank() }?.let { CardRow("Class", it) },
+            x.stop?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { CardRow(t("Platform"), t("{0} at {1}").withArgs(it, trip.from)) },
+            x.coach?.let { c -> CardRow(t("Coach"), c.coach + (c.pos?.let { " · " + t("{0} from the engine").withArgs(if (hi) "$it" else ordinal(it)) } ?: "")) },
+            trip.cls?.takeIf { it.isNotBlank() }?.let { CardRow(t("Class"), it) },
             trip.pnr?.let { CardRow("PNR", it + (trip.pnrStatus?.takeIf { s -> s.isNotBlank() }?.let { s -> " · $s" } ?: "")) },
-            x.chartNo?.let { CardRow("Chart ${it}", "${x.whole + x.part} berths free (${x.whole} whole way)", 0xFF1E9E66.toInt()) },
-            x.usual?.let { u -> CardRow("Usually", if (u.avgMin <= 5) "on time at ${trip.from}" else "${u.avgMin} min late at ${trip.from}") },
+            x.chartNo?.let { CardRow(t("Chart {0}").withArgs("$it"), t("{0} free ({1} the whole way)").withArgs("${x.whole + x.part}", "${x.whole}"), 0xFF1E9E66.toInt()) },
+            x.usual?.let { u -> CardRow(t("Usually"), if (u.avgMin <= 5) t("Usually on time at {0}").withArgs(trip.from) else t("Usually {0} min late at {1}").withArgs("${u.avgMin}", trip.from)) },
         ),
     )
 }

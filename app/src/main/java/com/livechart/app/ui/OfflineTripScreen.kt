@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.livechart.app.data.Net
+import com.livechart.app.data.safely
 import com.livechart.app.data.rethrowIfCancelled
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -32,10 +33,11 @@ fun OfflineTripScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Offl
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val key = TripBundles.key(route.trainNo, route.date, route.from, route.to)
-    var bundle by remember { mutableStateOf(TripBundles.load(ctx, key)) }
+    var bundle by remember { mutableStateOf<TripBundle?>(null) }
+    var loaded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val ref = JourneyRef(route.trainNo, route.trainName, route.from, route.to, route.date, route.srcDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, route.cls, false)
+    val ref = JourneyRef(route.trainNo, route.trainName, route.from, route.to, route.date, route.srcDate?.let { safely { LocalDate.parse(it) }.getOrNull() }, route.cls, false)
     fun update() {
         if (saving != null) return
         if (!Net.online(ctx)) { error = "No internet. The trip can be saved once you are online."; return }
@@ -45,7 +47,12 @@ fun OfflineTripScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Offl
             finally { saving = null }
         }
     }
-    LaunchedEffect(key) { if (bundle == null) update() }
+    // Read from the phone in the background; saved the first time it is opened while online.
+    LaunchedEffect(key) {
+        bundle = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripBundles.load(ctx, key) }
+        loaded = true
+        if (bundle == null) update()
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         GradientTopBar(t("Trip saved offline"), "${route.trainNo} · ${route.from} → ${route.to} · ${dayLabelOf(route.date)}", onBack = { nav.back() }) {
@@ -61,7 +68,7 @@ fun OfflineTripScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Offl
             } }
             error?.let { e -> item { Text(t(e), color = MaterialTheme.colorScheme.error) } }
             val b = bundle
-            if (b == null) { if (saving == null) item { Text(t("Nothing saved yet."), color = MaterialTheme.colorScheme.onSurfaceVariant) }; return@LazyColumn }
+            if (b == null) { if (saving == null && loaded) item { Text(t("Nothing saved yet."), color = MaterialTheme.colorScheme.onSurfaceVariant) }; return@LazyColumn }
             item {
                 Surface(color = soft(Brand.green, 0.10f), shape = RoundedCornerShape(12.dp)) {
                     Text("💾 " + t("Saved {0}. Opens with no signal; tap ↻ when online to update.").withArgs(clock(b.savedAt)),
@@ -113,7 +120,7 @@ fun OfflineTripScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Offl
                         Text(t("{0} free ({1} the whole way)").withArgs("${b.whole + b.part}", "${b.whole}"), color = Brand.green, fontWeight = FontWeight.SemiBold)
                         b.berths.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
                         TextButton(onClick = {
-                            chart.prefill(b.trainNo, b.from, b.to, runCatching { LocalDate.parse(b.date) }.getOrNull(), b.cls, autoSearch = true); nav.open(Route.Chart)
+                            chart.prefill(b.trainNo, b.from, b.to, safely { LocalDate.parse(b.date) }.getOrNull(), b.cls, autoSearch = true); nav.open(Route.Chart)
                         }) { Text(t("Open the full chart"), fontWeight = FontWeight.Bold) }
                     } else Text(t("Tap ↻ after the chart is out to add the seats."), style = MaterialTheme.typography.bodySmall)
                 }
@@ -148,7 +155,10 @@ fun OfflineTripScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Offl
 @Composable
 fun OfflineTripsSection(nav: MainViewModel) {
     val ctx = LocalContext.current
-    val list = remember(nav.journeys) { TripBundles.all(ctx) }
+    val version = TripBundles.version
+    val list by produceState(emptyList<TripBundle>(), nav.journeys, version) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TripBundles.all(ctx) }
+    }
     if (list.isEmpty()) return
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {

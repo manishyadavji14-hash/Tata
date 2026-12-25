@@ -2,7 +2,7 @@
 
 Read this before changing anything. It covers the standing rules, how to build and release, how the code is laid out, what was decided and why, and what was built last.
 
-Latest release: **4.11.0** (versionCode 29), 18 Dec 2026 (see "4.11" below). Next planned: speedometer polish (waiting for the user to say what they want). 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
+Latest release: **4.12.0** (versionCode 30), 19 Dec 2026 (see "4.12" below). Backlog empty. 4.6 built six features and 4.7 built sixteen more (see "Built in 4.6" and "Built in 4.7" below). The backlog is empty.
 
 ## Rules that always apply
 
@@ -10,7 +10,7 @@ Latest release: **4.11.0** (versionCode 29), 18 Dec 2026 (see "4.11" below). Nex
    `https://github.com/manishyadavji14-hash/Tata/raw/livechart/dist/livechart.apk`
    Never point them at CI artifacts, the Actions tab or file paths.
 2. **Branch `livechart` only.** The app lives on branch `livechart` of `manishyadavji14-hash/Tata`. `main` and the other branches hold unrelated apps (a music player on `main`, `abhyas-cbt`). Commit and push straight to `livechart`. Don't open pull requests into `main` and don't merge.
-3. **Keep the signing key.** Release builds are signed with `signing/livechart.jks` (store password, key password and alias are all `livechart`). With any other key Android refuses the update, and the user would have to uninstall and lose their saved data.
+3. **Keep the signing key.** Release builds are signed with `signing/livechart.jks`. Since 4.12 the passwords are not in the repo: put them in `signing/keystore.properties` (git-ignored; keys `storePassword`, `keyPassword`, `keyAlias`) or in the env vars `LIVECHART_STORE_PASSWORD`, `LIVECHART_KEY_PASSWORD`, `LIVECHART_KEY_ALIAS`. Ask the user for the password (it is unchanged). Without it the release build is unsigned and the certificate check in the release checklist fails: do not ship that. With any other key Android refuses the update, and the user would have to uninstall and lose their saved data (Settings → Backup can save it first). The repo is public and the old passwords are in git history, so before any public store release use a new key with Play App Signing.
 4. **Bump the version** (`versionCode` and `versionName` in `app/build.gradle.kts`) for every APK.
 5. **Design is the agent's call.** The user said "I leave on you" for UI decisions. When they send mockup images, follow the images.
 6. **English and Hindi.** Every new user-facing string needs a Hindi entry in `ui/Lang.kt` (see Pitfalls).
@@ -49,6 +49,7 @@ $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "platforms;android-35" 
 
 # Then, in the repo folder:
 echo "sdk.dir=$SDK" > local.properties   # git-ignored
+printf "storePassword=<ask the user>\nkeyPassword=<ask the user>\nkeyAlias=livechart\n" > signing/keystore.properties   # git-ignored
 ./gradlew assembleRelease --no-daemon -q
 ```
 
@@ -251,6 +252,17 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 - **Widgets** (`work/JourneyWidgets.kt`, `TripWidget`, `ChartWidget`, layouts `widget_trip`/`widget_chart`): next journey (live countdown to departure with a `Chronometer`, platform, coach, delay) and chart countdown (then "Chart N out · X free"). Refreshed by `WidgetWorker` (worker runs, app opens, widget added).
 - **Image share cards** (`ui/ShareCards.kt`, FileProvider `${applicationId}.share`, `res/xml/share_paths.xml`): 1080 px PNG with the text as caption, falls back to text. Used by live status Share, Show the TTE share, and Share journey (`journeyCard`).
 
+## 4.12: review fixes and speedometer
+
+From a second outside review; all items done:
+- Security: signing passwords out of the build file (see rule 3). `CloudLlm` never stores the key in plain text (old `cloud_ai_plain` is moved to encrypted storage and wiped; `save` returns false and the UI says the key is session-only). `LocalLlm` downloads from a pinned Hugging Face commit and checks SHA-256 `MODEL_SHA256` before first load (result remembered per file); engine create/close under one lock. `UpdateChecker.allowedApk`: HTTPS, github.com / raw.githubusercontent.com, this repo, .apk only; `sha256` parsed. Manifest: `SCHEDULE_EXACT_ALARM`; widget refresh button goes to the non-exported `WidgetRefreshReceiver`.
+- Background: worker and widget refresh need `NetworkType.CONNECTED`; `Notifier.show` returns whether it posted and alerts/flags/watches are only marked when it did; no notification permission = nothing marked; `lastDaily` set only after `trainList` succeeds; widget refresh on app open at most every 10 min.
+- Alarms: `gentleJob` cancelled on stop; snooze via AlarmManager (`ACTION_SNOOZE_FIRE`, fires only if the alarm is still enabled); MediaPlayer `prepareAsync` and always released; `onDestroy` cancels the ring notification and closes the ring screen; full-screen intent only when `canUseFullScreenIntent()` (Alarms screen asks for it on Android 14+); `AlarmRingActivity` handles `onNewIntent` and removes its handler callbacks. Tatkal dialog asks for exact alarms on Android 12+. "Prev. halt" is disabled for the train's first station.
+- Races: `ChartEngine` progress changes run inside the lock (`emit { it.copy(...) }`); retry messages use the per-call `IrctcClient.Retries` coroutine element instead of the shared `onRetry`. Map: no NaN positions when report and ETA are under a second apart; board cap 30; the 2-min refresh runs in `scanJob`. Assistant "Clear chat" disabled while answering. Share cards render on IO and recycle the bitmap. `List.after(code)` for "next station" lookups.
+- Data: `parseNtesTime` picks the year nearest the run start (±180 days); `delayMinutes` accepts +/- and 3-digit hours; `cancelledFor` ignores undated heading lines when dated ones exist; backup keeps `known_specials`/`new_specials` and validates the whole file before writing; PNR colours via `pnrColor` (WL/RAC never green); station layouts parsed before caching, error pages rejected, `accessNear` keeps two gates; `writeAtomically` (unique temp + atomic move) for charts, NTES copies, layouts, trip bundles; offline trips read on IO, `TripBundles.version` refreshes the list; NTES call is cancellable, checks HTTP status, uses `NTES_TLS` (TLS 1.2/1.3, modern suites + four static-RSA suites, no TLS 1.0/1.1 or 3DES; not testable from the sandbox), and `safeValue` encodes & = # % in query values; `DelayStats` tolerates bad cache values.
+- Polish: 7 duplicate Hindi keys removed; `liveSummary(s, hi)` and share card labels translated (`Lang.hindiNow`); scan banner 16 dp from the bottom on pushed screens.
+- Speedometer (`ui/Speedometer.kt`): 240° dial to 160 km/h with top-speed mark, smoothed speed ignoring poor fixes, 3-minute graph, moving time and moving-only average, pause, no-signal notice, screen kept on.
+
 ## Release history
 
 | Version | versionCode | SHA-256 | Size (bytes) | Commit |
@@ -270,4 +282,5 @@ Why the map had ~130 trains: there is no "all running trains" feed without a ser
 | 4.9.1 | 26 | `e49cf7af…` | 30,159,852 | `012417a` |
 | 4.9.2 | 27 | `2771e3c0…` | 30,159,856 | `579382d` |
 | 4.10.0 | 28 | `b509773eebb147613894646bf24917f3faf62f8786b07ec200f9267f6b6f5894` | 30,176,240 | `48b01c4` |
-| **4.11.0** | 29 | `0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118` | 30213616 | see `git log` |
+| 4.11.0 | 29 | `0bd3801fe4adc1a6b8f44e7e7f526c0b81990d2cbf3da40164f2d81341c1d118` | 30,213,616 | `943ca85` |
+| **4.12.0** | 30 | `20712956ef3ac08e7417a110c282ed45be32c79978ceedaa7960f8d076d14242` | 30230052 | see `git log` |

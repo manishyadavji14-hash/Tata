@@ -54,6 +54,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var hindi by mutableStateOf(store.language == "hi")
         private set
+
+    init { Lang.hindiNow = hindi }
     var themeMode by mutableStateOf(store.theme)
         private set
 
@@ -131,6 +133,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setLanguage(hi: Boolean) {
         hindi = hi
+        Lang.hindiNow = hi
         store.language = if (hi) "hi" else "en"
     }
 
@@ -171,6 +174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** After a backup was restored: read everything from the phone again. */
     fun afterRestore() {
         hindi = store.language == "hi"
+        Lang.hindiNow = hindi
         themeMode = store.theme
         notifications = store.notifications
         reminders = store.journeyReminders

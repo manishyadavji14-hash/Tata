@@ -29,10 +29,12 @@ data class TrainException(
     fun cancelledFor(vararg days: LocalDate?): Boolean {
         if (kind != ExcpKind.Cancelled) return false
         val ns = notices().filter { it.text.contains("cancel", true) }.ifEmpty { notices() }
-        if (ns.isEmpty() || ns.any { it.dates.isEmpty() }) return true
+        // A heading line without dates ("Train is Cancelled") next to dated lines does not cancel every run.
+        val dated = ns.filter { it.dates.isNotEmpty() }
+        if (dated.isEmpty()) return true
         val wanted = days.filterNotNull()
         if (wanted.isEmpty()) return true
-        return ns.any { n -> n.dates.any { it in wanted } }
+        return dated.any { n -> n.dates.any { it in wanted } }
     }
 
     /** Dates NTES names in its notices (sorted), e.g. the days a train is cancelled. */

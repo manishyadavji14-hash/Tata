@@ -158,6 +158,7 @@ fun TteDialog(vm: AppViewModel, r: ChartResult, onDismiss: () -> Unit) {
     val chartAt = chartClock(if (r.chartType == 2) c.chartTwoDate else c.chartOneDate)
     val from = r.code(r.boardIdx); val to = r.code(r.destIdx)
     val dateText = vm.date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+    val hiNow = LocalHindi.current
     val en = "Sir, as per the IRCTC chart (chart ${r.chartType}, $chartAt), these berths are vacant on my journey $from to $to. Please allot me one."
     val hiLine = "सर, IRCTC चार्ट (चार्ट ${r.chartType}, $chartAt) के अनुसार मेरी यात्रा $from से $to पर ये बर्थ खाली हैं। कृपया मुझे एक बर्थ दे दें।"
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -190,9 +191,9 @@ fun TteDialog(vm: AppViewModel, r: ChartResult, onDismiss: () -> Unit) {
                     val text = "${c.trainNo} $from→$to $dateText\n$en\n" + list.joinToString("\n") { (v, w) -> "${v.coach} ${v.berthNo} ${berthName(v.berthCode)} (${v.cls})" + if (w) "" else " part way" }
                     ShareCards.share(ctx, ShareCard(
                         title = "${c.trainNo} · ${c.trainName.ifBlank { r.schedule.trainName }}", subtitle = "$from → $to · $dateText",
-                        badge = "Chart ${r.chartType} · $chartAt" to 0xFF1E9E66.toInt(),
-                        headline = if (list.isEmpty()) "No vacant berth on this stretch" else "${list.size} vacant berths on my journey",
-                        tiles = list.map { (v, w) -> CardTile("${v.coach} ${v.berthNo}", "${v.cls} · ${berthName(v.berthCode)}" + if (w) "" else " · part", if (w) 0xFF1E9E66.toInt() else 0xFFE0A100.toInt()) },
+                        badge = Lang.t(hiNow, "Chart {0}").withArgs("${r.chartType}") + " · $chartAt" to 0xFF1E9E66.toInt(),
+                        headline = if (list.isEmpty()) Lang.t(hiNow, "No vacant berth on your stretch in this chart.") else Lang.t(hiNow, "{0} vacant berths on my journey").withArgs("${list.size}"),
+                        tiles = list.map { (v, w) -> CardTile("${v.coach} ${v.berthNo}", "${v.cls} · ${berthName(v.berthCode)}" + if (w) "" else " · " + Lang.t(hiNow, "part"), if (w) 0xFF1E9E66.toInt() else 0xFFE0A100.toInt()) },
                         note = "$en\n$hiLine",
                     ), text)
                 }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text(t("Share")) }

@@ -99,9 +99,7 @@ object ChartCache {
         withContext(Dispatchers.IO) {
             safely {
                 val d = dir(ctx)
-                val tmp = File(d, "$k.tmp")
-                tmp.writeText(encode(s).toString())
-                if (!tmp.renameTo(File(d, "$k.json"))) { File(d, "$k.json").delete(); tmp.renameTo(File(d, "$k.json")) }
+                com.livechart.app.data.writeAtomically(File(d, "$k.json"), encode(s).toString())
                 prune(d)
             }
         }

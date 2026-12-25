@@ -61,6 +61,7 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     val msgs = remember { mutableStateListOf<ChatMsg>().apply { addAll(AiMemory.loadChat(ctx).map { ChatMsg(it.first, it.second, it.third) }) } }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val notSecure = t("This phone's secure storage is not working, so the key is not saved. It works until you close the app.")
     var installed by remember { mutableStateOf(LocalLlm.installed(ctx)) }
     var dl by remember { mutableStateOf(LocalLlm.progress(ctx)) }
     var cloud by remember { mutableStateOf(CloudLlm.load(ctx)) }
@@ -188,7 +189,8 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
                 if (msgs.isEmpty()) item { WelcomeCard(r) { send(it) } }
                 else item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        TextButton(onClick = { msgs.clear(); persist() }) { Icon(Icons.Default.DeleteSweep, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Clear chat")) }
+                        // Not while an answer is being written into the list (it would write past the end).
+                        TextButton(onClick = { msgs.clear(); persist() }, enabled = !busy) { Icon(Icons.Default.DeleteSweep, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("Clear chat")) }
                     }
                 }
                 items(msgs.size) { i ->
@@ -316,7 +318,11 @@ fun AssistantScreen(nav: MainViewModel, chart: AppViewModel) {
     if (settings) AiSettingsSheet(
         engine, installed, dl, cloud,
         onEngine = { engine = it; setEngine(ctx, it) },
-        onCloud = { cloud = it; CloudLlm.save(ctx, it) },
+        onCloud = {
+            cloud = it
+            // Never stored in plain text: if the phone's secure storage fails, the key works until the app closes.
+            if (!CloudLlm.save(ctx, it)) android.widget.Toast.makeText(ctx, notSecure, android.widget.Toast.LENGTH_LONG).show()
+        },
         onDownload = { confirmDl = true },
         onDelete = { LocalLlm.delete(ctx); installed = false },
         onCancelDl = { LocalLlm.cancelDownload(ctx) },

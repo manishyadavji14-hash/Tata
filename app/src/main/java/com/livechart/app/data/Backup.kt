@@ -16,7 +16,7 @@ object Backup {
     /** SharedPreferences files that hold the user's own data. */
     private val FILES = listOf("livechart_store", "comfort", "livechart", "all_seats", "train_alerts")
     /** Keys that are only caches or one-off flags inside those files. */
-    private fun skip(file: String, key: String) = key.startsWith("reminded:") || (file == "train_alerts" && key != "specials")
+    private fun skip(file: String, key: String) = key.startsWith("reminded:") || (file == "train_alerts" && key !in setOf("known_specials", "new_specials"))
 
     fun export(ctx: Context): String {
         val root = JSONObject().put("app", "livechart").put("format", 1).put("exportedAt", System.currentTimeMillis())
@@ -54,6 +54,24 @@ object Backup {
         val root = safely { JSONObject(text) }.getOrNull() ?: return false
         if (root.optString("app") != "livechart") return false
         val files = root.optJSONObject("prefs") ?: return false
+        // Check the whole file first: a damaged backup changes nothing instead of half the settings.
+        val ok = safely {
+            files.keys().forEach { name ->
+                if (name !in FILES) return@forEach
+                val o = files.getJSONObject(name)
+                o.keys().forEach { k ->
+                    val x = o.getJSONObject(k)
+                    when (x.getString("t")) {
+                        "b" -> x.getBoolean("v"); "i" -> x.getInt("v"); "l" -> x.getLong("v"); "f" -> x.getDouble("v"); "s" -> x.getString("v")
+                        "set" -> x.getJSONArray("v").let { a -> (0 until a.length()).forEach { a.getString(it) } }
+                        else -> error("unknown type")
+                    }
+                    // Lists of trips, journeys and the like must still be readable JSON.
+                    if (name == "livechart_store" && x.getString("t") == "s" && x.getString("v").trimStart().startsWith("[")) org.json.JSONArray(x.getString("v"))
+                }
+            }
+        }.isSuccess
+        if (!ok) return false
         files.keys().forEach { name ->
             if (name !in FILES) return@forEach
             val o = files.getJSONObject(name)

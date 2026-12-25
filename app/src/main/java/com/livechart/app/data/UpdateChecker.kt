@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** A release published on the app's branch. */
-data class AppUpdate(val versionCode: Int, val versionName: String, val notes: List<String>, val apk: String, val sizeBytes: Long)
+data class AppUpdate(val versionCode: Int, val versionName: String, val notes: List<String>, val apk: String, val sizeBytes: Long, val sha256: String = "")
 
 /**
  * Looks for a newer Livechart in `dist/version.json` on the `livechart` branch (the same place the APK is), at most
@@ -26,10 +26,18 @@ object UpdateChecker {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
 
+    /** Only HTTPS links to this repository on GitHub are opened; anything else falls back to the fixed link. */
+    internal fun allowedApk(url: String): Boolean = safely {
+        val u = java.net.URI(url)
+        u.scheme == "https" && u.host in setOf("github.com", "raw.githubusercontent.com") && u.path.startsWith("/manishyadavji14-hash/Tata/") && u.path.endsWith(".apk")
+    }.getOrDefault(false)
+
     fun parse(text: String): AppUpdate? = safely {
         val o = JSONObject(text)
         val notes = o.optJSONArray("notes")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
-        AppUpdate(o.getInt("versionCode"), o.optString("versionName"), notes, o.optString("apk").ifBlank { APK_URL }, o.optLong("size"))
+        val apk = o.optString("apk").takeIf { allowedApk(it) } ?: APK_URL
+        val sha = o.optString("sha256").lowercase().takeIf { Regex("[0-9a-f]{64}").matches(it) }.orEmpty()
+        AppUpdate(o.getInt("versionCode"), o.optString("versionName"), notes.take(5), apk, o.optLong("size"), sha)
     }.getOrNull()
 
     /** The last release seen (from the phone, no request). */

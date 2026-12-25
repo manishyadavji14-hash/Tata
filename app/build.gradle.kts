@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,20 +14,27 @@ android {
         applicationId = "com.livechart.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "4.11.0"
+        versionCode = 30
+        versionName = "4.12.0"
         // The on-device AI engine only ships 64-bit ARM code to keep the APK small.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // Signing passwords are not in the repo. They come from the environment (LIVECHART_STORE_PASSWORD,
+    // LIVECHART_KEY_PASSWORD, LIVECHART_KEY_ALIAS) or from signing/keystore.properties, which git ignores.
+    val signingProps = Properties().apply {
+        val f = rootProject.file("signing/keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    fun secret(env: String, prop: String): String? = System.getenv(env)?.takeIf { it.isNotBlank() } ?: signingProps.getProperty(prop)
     signingConfigs {
         create("release") {
-            // Sideload signing key kept in the repo so every build can update the
-            // installed app in place. Replace it before publishing to Play Store.
+            // The same key every time, so each build updates the installed app in place. Use a new key (and Play App
+            // Signing) before any public store release.
             storeFile = file("../signing/livechart.jks")
-            storePassword = "livechart"
-            keyAlias = "livechart"
-            keyPassword = "livechart"
+            storePassword = secret("LIVECHART_STORE_PASSWORD", "storePassword")
+            keyAlias = secret("LIVECHART_KEY_ALIAS", "keyAlias") ?: "livechart"
+            keyPassword = secret("LIVECHART_KEY_PASSWORD", "keyPassword")
         }
     }
 
@@ -34,7 +43,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            // Without the passwords the release build is left unsigned instead of failing (it cannot be installed).
+            if (signingConfigs.getByName("release").storePassword != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -224,7 +224,8 @@ class MapViewModel : ViewModel() {
                 delay(20_000)
                 n++
                 publish() // move trains by time
-                if (n % 6 == 0) refreshVisible() // every 2 minutes
+                // Every 2 minutes, in the scan job: a refresh and a scan for a new view never run at the same time.
+                if (n % 6 == 0 && !touching && scanJob?.isActive != true) { scanJob = viewModelScope.launch { refreshVisible() } }
             }
         }
         // Favourites and my trains are always tracked.
@@ -352,7 +353,7 @@ class MapViewModel : ViewModel() {
         // At country/state zoom only real hubs are worth asking.
         val filtered = if (v.zoom < 7) picked.filter { score(it) >= 30 } else picked
         // Each board lists every train due in the next 2 hours, so more boards = many more trains on the map.
-        return filtered.sortedByDescending { score(it) }.take(if (v.zoom >= 9) 14 else if (v.zoom >= 7) 20 else 45)
+        return filtered.sortedByDescending { score(it) }.take(if (v.zoom >= 9) 14 else if (v.zoom >= 7) 20 else 30)
     }
 
     private suspend fun board(code: String): List<Pair<String, String>> {
@@ -576,9 +577,11 @@ class MapViewModel : ViewModel() {
                     val from = reported ?: a!!
                     val f = run {
                         val at = est.reportAt; val eta = est.nextEta
-                        if (at != null && eta != null && eta.isAfter(at)) {
-                            (Duration.between(at, TimeUtil.nowIst()).seconds.toFloat() / Duration.between(at, eta).seconds).coerceIn(0f, 0.97f)
-                        } else if (reported == null) p.fraction else 0.1f
+                        val total = if (at != null && eta != null) Duration.between(at, eta).seconds else 0L
+                        // Less than a second apart would divide by zero and put the train at NaN (off the map).
+                        if (at != null && total > 0) {
+                            (Duration.between(at, TimeUtil.nowIst()).seconds.toFloat() / total).takeIf { !it.isNaN() }?.coerceIn(0f, 0.97f) ?: 0.1f
+                        } else if (reported == null) p.fraction.takeIf { !it.isNaN() } ?: 0f else 0.1f
                     }
                     (from.first + (n.first - from.first) * f) to (from.second + (n.second - from.second) * f)
                 }

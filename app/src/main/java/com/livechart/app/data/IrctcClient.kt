@@ -56,6 +56,14 @@ class IrctcClient(context: Context) {
     var onRetry: ((Int, String) -> Unit)? = null
 
     /**
+     * A retry listener for one read only (two trains read at once on the same client each get their own), carried in
+     * the coroutine: `withContext(IrctcClient.Retries { n, why -> … }) { … }`.
+     */
+    class Retries(val f: (Int, String) -> Unit) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+        companion object Key : kotlin.coroutines.CoroutineContext.Key<Retries>
+    }
+
+    /**
      * Up to 3 retries (4 attempts) with 1.5 s, 3 s, 6 s waits for network errors,
      * timeouts, empty or non-JSON replies and HTTP 5xx. A 403 from IRCTC's firewall
      * or a real IRCTC message ("Chart not prepared") is not retried.
@@ -64,7 +72,7 @@ class IrctcClient(context: Context) {
         var last: IrctcException? = null
         for (attempt in 0..3) {
             if (attempt > 0) {
-                onRetry?.invoke(attempt, last?.message ?: "")
+                (kotlin.coroutines.coroutineContext[Retries]?.f ?: onRetry)?.invoke(attempt, last?.message ?: "")
                 kotlinx.coroutines.delay(1500L shl (attempt - 1))
             }
             try {

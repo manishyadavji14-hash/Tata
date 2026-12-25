@@ -165,6 +165,15 @@ data class StationBoard(val stationName: String, val trains: List<BoardTrain>, v
 
 class NtesClient {
     companion object {
+        internal fun safeValue(v: String) = v.replace("%", "%25").replace("&", "%26").replace("=", "%3D").replace("#", "%23")
+
+        private val NTES_TLS = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+            .tlsVersions(okhttp3.TlsVersion.TLS_1_3, okhttp3.TlsVersion.TLS_1_2)
+            .cipherSuites(
+                *ConnectionSpec.MODERN_TLS.cipherSuites!!.toTypedArray(),
+                okhttp3.CipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256, okhttp3.CipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384,
+                okhttp3.CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA, okhttp3.CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA,
+            ).build()
         private const val URL = "https://enquiry.indianrail.gov.in/crisns/AppServAnd"
         private val JSON = "application/json".toMediaType()
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
@@ -199,9 +208,7 @@ class NtesClient {
         safely {
             val d = dir() ?: return
             val f = savedFile(query) ?: return
-            val tmp = java.io.File(d, f.name + ".tmp")
-            tmp.writeText(o.toString())
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            writeAtomically(f, o.toString())
             val now = System.currentTimeMillis()
             val files = d.listFiles { x -> x.name.endsWith(".json") }?.toList().orEmpty()
             files.filter { now - it.lastModified() > KEEP_MS }.forEach { it.delete() }
@@ -227,14 +234,28 @@ class NtesClient {
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
-        // indianrail.gov.in only offers static-RSA TLS 1.2 suites.
-        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+        // indianrail.gov.in only offers static-RSA TLS 1.2 suites: those four are added to the modern set, but not
+        // TLS 1.0/1.1 or 3DES (which OkHttp's COMPATIBLE_TLS would also allow).
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, NTES_TLS))
         .build()
 
     /** Last raw JSON per service, shown in "Raw data" for troubleshooting. */
     @Volatile
     var lastRaw: String = ""
         private set
+
+    /** One request that stops at once when the coroutine is cancelled (leaving a screen, Stop, a time limit). */
+    private suspend fun execute(req: Request): Pair<Int, String> = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        val c = http.newCall(req)
+        cont.invokeOnCancellation { c.cancel() }
+        c.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (cont.isActive) cont.resumeWith(Result.failure(e)) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val r = runCatching { response.use { it.code to it.body?.string().orEmpty() } }
+                if (cont.isActive) cont.resumeWith(r)
+            }
+        })
+    }
 
     suspend fun call(query: String): JSONObject = withContext(Dispatchers.IO) {
         var lastErr: Exception? = null
@@ -250,7 +271,8 @@ class NtesClient {
                     .header(mk, mv)
                     .post(body.toRequestBody(JSON))
                     .build()
-                val text = http.newCall(req).execute().use { it.body?.string().orEmpty() }
+                val (code, text) = execute(req)
+                if (code !in 200..299) throw NetworkException("NTES answered HTTP $code. Try again.")
                 if (text.isBlank()) throw NetworkException("NTES sent an empty reply. Try again.")
                 val outer = JSONObject(text)
                 val plain = if (outer.has("jsonIn")) NtesCrypto.decode(outer.getString("jsonIn")) else text
@@ -278,8 +300,13 @@ class NtesClient {
         throw NetworkException("Could not reach NTES (${lastErr?.javaClass?.simpleName}). Check internet and turn off VPN.")
     }
 
+    /**
+     * The query inside the encrypted payload. Values are codes, numbers and dates; characters that would start
+     * another parameter (& = # %) are percent-encoded so typed text cannot change the request. Spaces are kept as
+     * they are, because the NTES app sends them that way.
+     */
     private fun q(sub: String, vararg params: Pair<String, String>): String =
-        "service=TrainRunningMob&subService=$sub" + params.joinToString("") { "&${it.first}=${it.second}" }
+        "service=TrainRunningMob&subService=$sub" + params.joinToString("") { "&${it.first}=${safeValue(it.second)}" }
 
     suspend fun findTrains(query: String): List<NtesTrain> {
         val o = call(q("FindTrainJson", "trainNo" to query.trim()))
@@ -393,7 +420,7 @@ class NtesClient {
  * NTES sends tokens like "12!MZP" or "12!MZP!MIRZAPUR"; returns serial -> (code, name).
  */
 suspend fun NtesClient.fullRoute(trainNo: String, startDate: String, keep: Boolean = false): Map<Int, Pair<String, String>> {
-    val query = "service=TrainRunningMob&subService=GetFullScheduleJson&trainNo=$trainNo&startDate=$startDate"
+    val query = "service=TrainRunningMob&subService=GetFullScheduleJson&trainNo=${NtesClient.safeValue(trainNo)}&startDate=${NtesClient.safeValue(startDate)}"
     val o = if (keep) callKept(query) else call(query)
     val arr = o.arr("stations")
     val out = LinkedHashMap<Int, Pair<String, String>>()

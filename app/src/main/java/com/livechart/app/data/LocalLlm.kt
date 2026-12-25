@@ -15,16 +15,33 @@ import java.io.File
  * downloaded once if the user chooses to.
  */
 object LocalLlm {
+    /** Pinned to one commit, so the file can never change under the app. */
     const val MODEL_URL =
-        "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
+        "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/49bfd323c25c9dae2118906e1f3ffd16e0729b13/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
     const val MODEL_BYTES = 546_660_344L
+    /** SHA-256 of that file (Hugging Face LFS id). A file that does not match is deleted, never loaded. */
+    const val MODEL_SHA256 = "e608953f169aeb1bd7b9155fec2559825e08453fc209b84eda3a781ed0452fd2"
+    /** Create and close of the engine never run at the same time. */
+    private val lock = Any()
     private const val FILE = "qwen2.5-0.5b-q8.task"
 
     @Volatile private var engine: LlmInference? = null
 
     fun file(ctx: Context): File = File(ctx.getExternalFilesDir("models") ?: File(ctx.filesDir, "models").apply { mkdirs() }, FILE)
 
-    fun installed(ctx: Context): Boolean = file(ctx).let { it.exists() && it.length() >= MODEL_BYTES * 0.98 }
+    fun installed(ctx: Context): Boolean = file(ctx).let { it.exists() && it.length() == MODEL_BYTES }
+
+    /** Checks the file's SHA-256 once (about 5 s); the result is remembered for that exact file. */
+    private fun verify(ctx: Context): Boolean {
+        val f = file(ctx)
+        val stamp = "${f.length()}|${f.lastModified()}"
+        if (prefs(ctx).getString("verified", null) == stamp) return true
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().buffered(1 shl 20).use { inp -> val buf = ByteArray(1 shl 20); while (true) { val n = inp.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
+        val ok = md.digest().joinToString("") { "%02x".format(it) } == MODEL_SHA256
+        if (ok) prefs(ctx).edit().putString("verified", stamp).apply() else { f.delete(); prefs(ctx).edit().remove("verified").apply() }
+        return ok
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("llm", Context.MODE_PRIVATE)
 
@@ -79,12 +96,16 @@ object LocalLlm {
     }
 
     fun close() {
-        safely { engine?.close() }
-        engine = null
+        synchronized(lock) {
+            safely { engine?.close() }
+            engine = null
+        }
     }
 
     private suspend fun engine(ctx: Context): LlmInference = withContext(Dispatchers.IO) {
-        engine ?: run {
+        synchronized(lock) { engine } ?: synchronized(lock) {
+            engine?.let { return@synchronized it }
+            if (!installed(ctx) || !verify(ctx)) throw IllegalStateException("The AI model file is damaged or incomplete. Download it again in AI settings.")
             val opts = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(file(ctx).absolutePath)
                 .setMaxTokens(1280)

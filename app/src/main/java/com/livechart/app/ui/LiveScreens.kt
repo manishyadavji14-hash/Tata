@@ -257,7 +257,7 @@ fun LiveStatusScreen(nav: MainViewModel, chart: AppViewModel, route: Route.Live)
                     }
                     PillChip(t("Share"), Icons.Default.Share) {
                         val text = shareStatus(route.trainNo, vm.trainName, s, pos)
-                        if (s != null && est != null) ShareCards.share(ctx, liveCard(route.trainNo, vm.trainName, s, est), text) else shareText(ctx, text)
+                        if (s != null && est != null) ShareCards.share(ctx, liveCard(route.trainNo, vm.trainName, s, est, hi), text) else shareText(ctx, text)
                     }
                     if (vm.tracking) PillChip(t("Tracking"), Icons.Default.NotificationsActive, selected = true) { vm.toggleTracking() }
                 }
@@ -389,7 +389,8 @@ private fun shareStatus(no: String, name: String, s: LiveStatus?, p: TrainPositi
 }
 
 /** Share card for a live status: where it is, delay, next stop with ETA and platform, report age. */
-private fun liveCard(no: String, name: String, s: LiveStatus, est: com.livechart.app.data.LiveEstimate): ShareCard {
+private fun liveCard(no: String, name: String, s: LiveStatus, est: com.livechart.app.data.LiveEstimate, hi: Boolean): ShareCard {
+    fun t(x: String) = Lang.t(hi, x)
     val p = est.position
     val next = p?.nextIdx?.let { s.stops[it] }
     val d = s.delayMin.toIntOrNull()
@@ -397,14 +398,14 @@ private fun liveCard(no: String, name: String, s: LiveStatus, est: com.livechart
     return ShareCard(
         title = "$no · ${com.livechart.app.data.StationDb.titleCase(name.ifBlank { s.trainName })}",
         subtitle = "${s.stops.first().code} → ${s.stops.last().code} · " + (TimeUtil.parseNtesDate(s.startDate)?.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH)) ?: s.startDate),
-        badge = (when { d == null -> "Live"; d <= 5 -> "On time"; else -> "$d min late" }) to delayArgb(d),
+        badge = (when { d == null -> t("Live"); d <= 5 -> t("On time"); else -> t("{0} min late").withArgs("$d") }) to delayArgb(d),
         headline = sum?.headline ?: s.position,
         rows = listOfNotNull(
-            next?.let { CardRow("Next stop", "${com.livechart.app.data.StationDb.titleCase(it.name)} (${it.code})" + (est.nextEta?.let { e -> " · " + e.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH)) } ?: "")) },
-            next?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { CardRow("Platform", it) },
-            est.kmToNextNow?.let { CardRow("Distance", "$it km to ${next?.code.orEmpty()}") },
-            CardRow("Destination", "${com.livechart.app.data.StationDb.titleCase(s.stops.last().name)} · ETA " + TimeUtil.hhmmTo12h(s.stops.last().eta.ifBlank { s.stops.last().sta })),
-            est.reportAgeMin?.let { CardRow("NTES report", "$it min ago") },
+            next?.let { CardRow(t("Next stop"), "${com.livechart.app.data.StationDb.titleCase(it.name)} (${it.code})" + (est.nextEta?.let { e -> " · " + e.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH)) } ?: "")) },
+            next?.platform?.takeIf { it.isNotBlank() && it != "0" && it != "-" }?.let { CardRow(t("Platform"), it) },
+            est.kmToNextNow?.let { CardRow(t("Distance"), t("{0} km to {1}").withArgs("$it", next?.code.orEmpty())) },
+            CardRow(t("Destination"), "${com.livechart.app.data.StationDb.titleCase(s.stops.last().name)} · ETA " + TimeUtil.hhmmTo12h(s.stops.last().eta.ifBlank { s.stops.last().sta })),
+            est.reportAgeMin?.let { CardRow(t("NTES report"), t("{0} min ago").withArgs("$it")) },
         ),
     )
 }
